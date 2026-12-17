@@ -17,6 +17,9 @@ dependencies = [
     "rich",
     "textual>=0.60",
     "tldextract>=5.0",
+    "fastapi>=0.110",
+    "uvicorn>=0.29",
+    "websockets>=12.0",
 ]
 
 [project.optional-dependencies]
