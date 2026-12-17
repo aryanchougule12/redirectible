@@ -716,3 +716,48 @@ checkboxes with All / Passive-only, Max-URLs, rate/concurrency/workers,
 Benchmark unchanged: 42 endpoints (25 vuln / 17 safe), recall 23/25 = 92%, FP 0
 (the TUI adds no scanned endpoints). Gate green: ruff, mypy --strict, pytest,
 bench exit 0.
+
+## Expansion — local web dashboard (`redirectible web`)
+
+A browser front-end beside the TUI, same philosophy: front-end only, driving
+`run_hunt_stream` through its `on_finding` / `on_stat` callbacks. No scan logic
+duplicated; the TUI stays in place.
+
+- **`web.py`:** a FastAPI app (`create_web_app(runner=None)`) serving one
+  dependency-light single page (inline HTML/CSS/JS, no build step) at `GET /`,
+  a `POST /api/config` that parses the form without running it, and a WebSocket
+  `/ws`. The socket reads a start frame, builds a `RunConfig` via the shared
+  `config_from_form`, runs the pipeline, and pushes JSON frames: `started`,
+  `source`, `funnel`, `finding` (confirmed ones carry full evidence incl. the
+  rendered `poc.md`), `progress`, `finished` / `error`. A `{"action":"stop"}`
+  frame sets the pipeline's `shutdown` event (same graceful drain as the CLI).
+- **Reuse:** `RunConfig`, `HuntRunner`, `assemble_sources`, `live_hunt_runner`
+  and the source labels come straight from `tui.py`, so the TUI and the web UI
+  share one runner and one source-selection path.
+- **Live without blocking the socket:** pipeline callbacks are synchronous and
+  run inside the pipeline's coroutines on the loop, so they only `put_nowait`
+  frames onto a queue; one sender task owns the socket and drains the queue, so
+  frames go out the instant they're produced. A receiver task turns an inbound
+  stop (or a disconnect) into the drain.
+- **Safety:** binds `127.0.0.1` only (`_BIND_HOST`, no `--host` flag); the
+  authorized acknowledgement is required in `config_from_form`, the one gate
+  both the POST and the socket share; scope lock unchanged (the same gated
+  pipeline). fastapi/uvicorn/websockets moved from the `lab` extra into core
+  deps so `redirectible web` works on a plain install.
+- **Gotcha:** `from __future__ import annotations` stringifies the `WebSocket`
+  param annotation, and FastAPI can't resolve it when fastapi is imported inside
+  the factory — it then treats `websocket` as a required query param and closes
+  every socket with 1008. Fix: import the FastAPI types at module level.
+- **Tests (`tests/test_web.py`, offline):** the env's Starlette `TestClient`
+  wants `httpx2` and the suite runs `filterwarnings=["error"]`, so TestClient is
+  avoided entirely — HTTP routes go through `httpx.ASGITransport` and `/ws`
+  through a minimal in-process ASGI WebSocket harness, both driving the real
+  app. They prove findings (incl. `/vuln/startswith`) stream over the socket
+  *before* the terminal frame; the checkbox→source mapping and Max-URLs feed;
+  the authorization gate (POST 400 + socket error frame); Stop draining to a
+  clean `finished`; and the loopback-only bind. No finding lands on a `/safe/`
+  endpoint.
+
+Benchmark unchanged: 42 endpoints (25 vuln / 17 safe), recall 23/25 = 92%, FP 0
+(the dashboard adds no scanned endpoints). Gate green: ruff, mypy --strict,
+pytest (398 passed, 1 skipped), bench exit 0.

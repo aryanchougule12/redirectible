@@ -211,6 +211,7 @@ cat report/findings/*/poc.md
 | `gau <domain> \| redirectible hunt <domain> --stdin` | Feed a URL list from stdin instead of discovering (composes with `--stream`). |
 | `redirectible hunt <domain> --targets-file urls.txt` | Feed a URL list from a file instead of discovering. |
 | `redirectible tui` | Launch the live interactive TUI: source toggles, URL cap, streaming findings. |
+| `redirectible web [--port]` | Launch the local web dashboard (127.0.0.1): live findings over a WebSocket. |
 | `redirectible scan <url>` | Discover params, probe, climb the ladder, write a report. |
 | `redirectible verify <url> --param P --payload X` | Run one payload and print its tier. |
 | `redirectible canary serve [--port]` | Run the out-of-band canary sink. |
@@ -304,6 +305,22 @@ drain. It drives `run_hunt_stream` directly and duplicates no scan logic.
 
 ```bash
 redirectible tui
+```
+
+### Live web dashboard (`redirectible web`)
+
+`redirectible web` serves the same live hunt in a browser. A FastAPI app, bound
+to `127.0.0.1` only, serves a single dependency-light page and a WebSocket: the
+backend runs the streaming pipeline and pushes per-source counts, the
+discovery→candidate→scan funnel, and each finding the moment it hits L2+ to the
+page, so the findings table updates in real time with no refresh. Click a row
+for its evidence (payload, redirect chain, impact, `poc.md`). The authorization
+box is required before any run, and **Stop** triggers the same graceful drain.
+Like the TUI it is front-end only — it drives `run_hunt_stream` and duplicates
+no scan logic.
+
+```bash
+redirectible web --port 8090   # then open http://127.0.0.1:8090/
 ```
 
 ### Feeds (`--stdin` / `--targets-file`)
@@ -408,6 +425,17 @@ redirectible hunt example.com --targets-file urls.txt --authorized
   it drives `run_hunt_stream` and reads its `on_finding` / `on_stat` callbacks.
   Driven headlessly under Textual's Pilot against the lab, so CI proves findings
   stream live without a screen.
+- **Local web dashboard** — shipped: `redirectible web` serves the same live hunt
+  in a browser. A FastAPI app bound to `127.0.0.1` only serves a dependency-light
+  single page and a WebSocket; the backend runs the streaming pipeline and pushes
+  per-source counts, the funnel, and each finding the instant it hits L2+, so the
+  table updates with no refresh and a row click shows its evidence (payload,
+  chain, impact, `poc.md`). Authorization is enforced before any run and Stop
+  drains gracefully. Front-end only — it drives `run_hunt_stream` and duplicates
+  no scan logic. Tests drive the real ASGI app in-process (HTTP via
+  `httpx.ASGITransport`, a minimal ASGI WebSocket harness for `/ws`), proving
+  findings stream live over the socket without a browser; the benchmark is
+  unchanged.
 
 ## Documentation
 

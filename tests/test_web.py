@@ -1,0 +1,388 @@
+"""Tests for the local web dashboard, driven entirely offline.
+
+CI cannot open a browser, so these prove the live behaviour headlessly by
+driving the dashboard's real ASGI app in-process:
+
+* a WebSocket run against the in-process lab streams confirmed findings
+  (including ``/vuln/startswith``) over the socket *during* the run -- the same
+  "prove live without a screen" approach as the TUI Pilot test;
+* POSTing the form maps the checkboxes onto the right source set and feeds the
+  Max-URLs / rate fields through;
+* a run cannot start without the authorized acknowledgement;
+* Stop drains the pipeline to a complete result;
+* the server binds to loopback only.
+
+HTTP routes are driven with ``httpx.ASGITransport`` and the WebSocket with a
+minimal ASGI client harness (below) -- the same in-process ASGI the rest of the
+suite already uses -- so no network is touched and Starlette's ``TestClient``
+(which pulls an extra HTTP dependency) is not needed. Every run goes through
+:func:`assemble_sources` and ``run_hunt_stream``, the same pipeline the CLI
+drives, so no scan logic is duplicated.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from typing import Any, cast
+
+import httpx
+
+from redirectible.canary.sink import create_sink_app
+from redirectible.differential.origin import Origin
+from redirectible.engine.hunt import HuntResult
+from redirectible.engine.pipeline import run_hunt_stream
+from redirectible.engine.probe import AsgiFetcher, ProbeConfig, ProbeScheduler
+from redirectible.engine.scanner import Scanner
+from redirectible.engine.scope import Scope, ScopedFetcher
+from redirectible.lab.app import create_app
+from redirectible.lab.manifest import CANARY_HOST
+from redirectible.tui import FindingFn, ProgressFn, RunConfig, StatFn, assemble_sources
+from redirectible.web import _BIND_HOST, config_from_form, create_web_app, run_web
+
+_HOST = "trusted.com"
+_START = f"https://{_HOST}/"
+
+
+def _lab_scoped() -> ScopedFetcher:
+    sched = ProbeScheduler(
+        AsgiFetcher(create_app()), ProbeConfig(concurrency=8, per_host_interval=0.0)
+    )
+    return ScopedFetcher(sched, Scope.resolve(_HOST))
+
+
+def _lab_scanner(scoped: ScopedFetcher) -> Scanner:
+    return Scanner(
+        lab_fetcher=scoped,
+        canary_host=CANARY_HOST,
+        canary_fetcher=AsgiFetcher(create_sink_app(), "canary"),
+        canary_base="http://canary",
+    )
+
+
+async def _lab_runner(
+    config: RunConfig,
+    *,
+    on_finding: object,
+    on_stat: object,
+    progress: object,
+    shutdown: asyncio.Event,
+) -> HuntResult:
+    """Drive the real streaming pipeline against the ASGI lab."""
+    scope = Scope.resolve(_HOST)
+    scoped = _lab_scoped()
+    scanner = _lab_scanner(scoped)
+    sources = assemble_sources(config.sources, scoped=scoped, start=_START, config=config)
+    return await run_hunt_stream(
+        scope=scope,
+        sources=sources,
+        scanner=scanner,
+        trusted_base=Origin("https", _HOST),
+        scoped=scoped,
+        workers=config.workers,
+        queue_size=config.queue_size,
+        max_candidates=config.max_candidates,
+        progress=cast(ProgressFn, progress),
+        on_finding=cast(FindingFn, on_finding),
+        on_stat=cast(StatFn, on_stat),
+        shutdown=shutdown,
+    )
+
+
+class _SlowSource:
+    """Yields in-scope candidate URLs slowly, so Stop lands mid-run."""
+
+    key = "slow"
+
+    async def urls(self, scope: Scope) -> AsyncIterator[str]:
+        for i in range(50):
+            yield f"https://{_HOST}/vuln/startswith?next=/x{i}"
+            await asyncio.sleep(0.02)
+
+
+async def _slow_lab_runner(
+    config: RunConfig,
+    *,
+    on_finding: object,
+    on_stat: object,
+    progress: object,
+    shutdown: asyncio.Event,
+) -> HuntResult:
+    scope = Scope.resolve(_HOST)
+    scoped = _lab_scoped()
+    scanner = _lab_scanner(scoped)
+    return await run_hunt_stream(
+        scope=scope,
+        sources=[_SlowSource()],
+        scanner=scanner,
+        trusted_base=Origin("https", _HOST),
+        scoped=scoped,
+        workers=config.workers,
+        queue_size=config.queue_size,
+        max_candidates=config.max_candidates,
+        progress=cast(ProgressFn, progress),
+        on_finding=cast(FindingFn, on_finding),
+        on_stat=cast(StatFn, on_stat),
+        shutdown=shutdown,
+    )
+
+
+# --- a minimal in-process ASGI WebSocket client -----------------------------
+
+
+class _WSClosed(Exception):
+    """Raised by the harness when the server closed the socket."""
+
+
+class _ASGIWebSocket:
+    """Drive an ASGI app's WebSocket endpoint in-process, no real socket.
+
+    The app runs as a task; client->server and server->client ASGI events pass
+    through two queues. This exercises the *real* ``/ws`` route -- accept, the
+    config gate, the live stream and the graceful close -- entirely offline.
+    """
+
+    def __init__(self, app: Any, path: str = "/ws") -> None:
+        self._app = app
+        self._path = path
+        self._to_server: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self._from_server: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        self._task: asyncio.Task[None] | None = None
+
+    async def __aenter__(self) -> _ASGIWebSocket:
+        scope = {
+            "type": "websocket",
+            "path": self._path,
+            "raw_path": self._path.encode(),
+            "headers": [],
+            "query_string": b"",
+            "subprotocols": [],
+            "client": ("127.0.0.1", 12345),
+            "server": ("127.0.0.1", 8090),
+        }
+
+        async def receive() -> dict[str, Any]:
+            return await self._to_server.get()
+
+        async def send(event: dict[str, Any]) -> None:
+            await self._from_server.put(event)
+
+        self._to_server.put_nowait({"type": "websocket.connect"})
+        self._task = asyncio.create_task(self._app(scope, receive, send))
+        first = await self._from_server.get()
+        assert first["type"] == "websocket.accept", first
+        return self
+
+    async def __aexit__(self, *exc: object) -> None:
+        self._to_server.put_nowait({"type": "websocket.disconnect", "code": 1000})
+        if self._task is not None:
+            await asyncio.wait_for(self._task, timeout=10)
+
+    async def send_json(self, data: dict[str, Any]) -> None:
+        await self._to_server.put({"type": "websocket.receive", "text": json.dumps(data)})
+
+    async def receive_json(self) -> dict[str, Any]:
+        event = await self._from_server.get()
+        if event["type"] == "websocket.close":
+            raise _WSClosed(event.get("code", 1000))
+        assert event["type"] == "websocket.send", event
+        return cast("dict[str, Any]", json.loads(event["text"]))
+
+    async def drain(self) -> list[dict[str, Any]]:
+        """Read frames until the run ends; return them in arrival order."""
+        frames: list[dict[str, Any]] = []
+        while True:
+            frame = await self.receive_json()
+            frames.append(frame)
+            if frame["type"] in {"finished", "error"}:
+                return frames
+
+
+# --- HTTP routes ------------------------------------------------------------
+
+
+async def _get(app: Any, path: str) -> httpx.Response:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.get(path)
+
+
+async def _post(app: Any, path: str, body: dict[str, Any]) -> httpx.Response:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        return await client.post(path, json=body)
+
+
+async def test_index_is_served() -> None:
+    resp = await _get(create_web_app(runner=_lab_runner), "/")
+    assert resp.status_code == 200
+    assert "redirectible" in resp.text
+    assert "WebSocket" in resp.text  # the live client is wired into the page
+
+
+async def test_websocket_streams_confirmed_findings_live() -> None:
+    app = create_web_app(runner=_lab_runner)
+    async with _ASGIWebSocket(app) as ws:
+        # Active sources drive the in-process lab offline (passive archive
+        # sources would need a live HTTP client); the all/passive-only mapping
+        # is covered separately by the /api/config tests.
+        await ws.send_json(
+            {
+                "target": _HOST,
+                "authorized": True,
+                "src_crawl": True,
+                "src_sitemap": True,
+                "src_js": True,
+            }
+        )
+        frames = await ws.drain()
+
+    kinds = [f["type"] for f in frames]
+    assert kinds[0] == "started"
+    assert "finished" in kinds
+    assert "error" not in kinds
+
+    findings = [f for f in frames if f["type"] == "finding"]
+    assert findings, "expected finding frames to arrive over the socket"
+    confirmed = [f for f in findings if f["confirmed"]]
+    assert confirmed, "expected at least one confirmed finding from the lab"
+    assert any("/vuln/startswith" in f["target"] for f in confirmed)
+    # A finding frame arrived before the terminal frame -- it streamed live, it
+    # was not batched at the end.
+    assert kinds.index("finding") < kinds.index("finished")
+
+    # Funnel + per-source telemetry streamed too.
+    assert any(f["type"] == "funnel" for f in frames)
+    assert any(f["type"] == "source" for f in frames)
+
+    # Safety: no finding lands on a hardened /safe/ endpoint.
+    assert not any("/safe/" in f["target"] for f in findings)
+
+    # The detail evidence rides along with each confirmed finding.
+    sample = confirmed[0]
+    assert sample["detail"]["payload"]
+    assert sample["detail"]["poc"], "confirmed findings carry their poc.md content"
+    assert sample["detail"]["chain"]
+
+
+async def test_finished_frame_reports_recon_totals() -> None:
+    app = create_web_app(runner=_lab_runner)
+    async with _ASGIWebSocket(app) as ws:
+        await ws.send_json(
+            {"target": _HOST, "authorized": True, "src_crawl": True, "src_sitemap": True}
+        )
+        frames = await ws.drain()
+    finished = next(f for f in frames if f["type"] == "finished")
+    assert finished["discovered"] >= finished["candidates"] >= 0
+    finding_count = len([f for f in frames if f["type"] == "finding"])
+    assert finished["findings"] >= finding_count
+
+
+async def test_post_config_maps_checkboxes_to_sources() -> None:
+    app = create_web_app(runner=_lab_runner)
+    # Individual ticks -> canonical CLI order, not tick order.
+    resp = await _post(
+        app,
+        "/api/config",
+        {
+            "target": _HOST,
+            "authorized": True,
+            "src_js": True,
+            "src_crawl": True,
+            "max_urls": "7",
+            "rate": "2.5",
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["sources"] == ["crawl", "js"]
+    assert body["max_urls"] == 7
+    assert body["rate"] == 2.5
+
+
+async def test_post_config_all_and_passive_only() -> None:
+    app = create_web_app(runner=_lab_runner)
+    all_resp = await _post(app, "/api/config", {"target": _HOST, "authorized": True, "all": True})
+    assert all_resp.json()["sources"] == [
+        "w",
+        "cc",
+        "urlscan",
+        "otx",
+        "crawl",
+        "sitemap",
+        "js",
+    ]
+    passive = await _post(
+        app,
+        "/api/config",
+        {"target": _HOST, "authorized": True, "all": True, "passive_only": True},
+    )
+    assert passive.json()["sources"] == ["w", "cc", "urlscan", "otx"]
+
+
+async def test_run_requires_authorization() -> None:
+    app = create_web_app(runner=_lab_runner)
+    # The POST gate rejects an unticked box.
+    resp = await _post(app, "/api/config", {"target": _HOST, "authorized": False, "all": True})
+    assert resp.status_code == 400
+    assert "authorized" in resp.json()["error"].lower()
+
+    # And the socket refuses to start a run without it.
+    async with _ASGIWebSocket(app) as ws:
+        await ws.send_json({"target": _HOST, "authorized": False, "all": True})
+        frame = await ws.receive_json()
+    assert frame["type"] == "error"
+    assert "authorized" in frame["error"].lower()
+
+
+async def test_config_from_form_requires_a_target() -> None:
+    app = create_web_app(runner=_lab_runner)
+    resp = await _post(app, "/api/config", {"authorized": True, "all": True})
+    assert resp.status_code == 400
+    assert "target" in resp.json()["error"].lower()
+
+
+async def test_max_urls_field_feeds_the_crawler() -> None:
+    config = config_from_form(
+        {"target": _HOST, "authorized": True, "src_crawl": True, "max_urls": "7"}
+    )
+    assert config.max_urls == 7
+    from redirectible.discovery.active import CrawlSource
+
+    sources = assemble_sources(("crawl",), scoped=_lab_scoped(), start=_START, config=config)
+    crawl = next(s for s in sources if isinstance(s, CrawlSource))
+    assert crawl.max_urls == 7
+
+
+async def test_stop_drains_the_pipeline_to_a_complete_result() -> None:
+    app = create_web_app(runner=_slow_lab_runner)
+    async with _ASGIWebSocket(app) as ws:
+        await ws.send_json({"target": _HOST, "authorized": True, "src_crawl": True})
+        started = await ws.receive_json()
+        assert started["type"] == "started"
+        # Let the slow source begin producing, then stop mid-flight.
+        await asyncio.sleep(0.05)
+        await ws.send_json({"action": "stop"})
+        frames = await ws.drain()
+
+    # A stopped run still ends in a clean finished frame, never an error.
+    assert frames[-1]["type"] == "finished"
+    assert not any(f["type"] == "error" for f in frames)
+    assert frames[-1]["discovered"] >= 0
+
+
+def test_server_binds_to_loopback_only(monkeypatch: Any) -> None:
+    assert _BIND_HOST == "127.0.0.1"
+    captured: dict[str, Any] = {}
+
+    def fake_run(app: object, **kwargs: Any) -> None:
+        captured.update(kwargs)
+
+    import uvicorn
+
+    monkeypatch.setattr(uvicorn, "run", fake_run)
+    run_web(port=8091)
+    assert captured["host"] == "127.0.0.1"
+    assert captured["host"] != "0.0.0.0"
+    assert captured["port"] == 8091

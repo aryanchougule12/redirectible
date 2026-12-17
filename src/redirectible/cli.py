@@ -7,6 +7,8 @@ Subcommands:
 * ``canary serve`` -- run the out-of-band canary sink as a real HTTP server.
 * ``lab serve``    -- run the ground-truth vulnerable lab as a real server.
 * ``bench``        -- (Step 6) score the engine against the lab manifest.
+* ``tui``          -- live interactive terminal UI over the streaming pipeline.
+* ``web``          -- local browser dashboard with live findings over a socket.
 * ``version``      -- print the installed version.
 
 Every active request is scope-gated (see :mod:`redirectible.engine.scope`) and
@@ -792,6 +794,22 @@ def tui() -> None:
     from .tui import run_tui
 
     run_tui()
+
+
+@app.command()
+def web(
+    port: Annotated[int, typer.Option("--port", help="Port to listen on (127.0.0.1).")] = 8090,
+) -> None:
+    """Launch the local web dashboard with live findings over a WebSocket.
+
+    A browser front-end over the streaming pipeline, served on 127.0.0.1 only:
+    open http://127.0.0.1:<port>/, pick sources, tick the authorization box, and
+    watch discovery counts, the candidate funnel, and confirmed findings stream
+    into the table live over a WebSocket. Stop drains gracefully.
+    """
+    from .web import run_web
+
+    run_web(port)
 
 
 @app.command()
