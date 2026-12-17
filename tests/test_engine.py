@@ -1,0 +1,271 @@
+"""Step 4 end-to-end engine tests, all offline against the lab + canary sink.
+
+Every vulnerable lab endpoint must produce a finding at its expected confidence
+tier; every safe endpoint must stay silent (the Step 3 zero-false-positive
+guarantee, now enforced through the whole engine); the canary must independently
+observe an L4 probe's nonce; the controls must suppress the catch-all and a
+deliberately misfiring detector; and the dangerous-scheme sink must escalate to
+a client-side XSS finding. L3 (Playwright) is exercised but degrades to SKIPPED
+when Chromium is unavailable, which is the documented fallback.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from redirectible.canary.sink import create_sink_app, mint_nonce
+from redirectible.differential.origin import Origin
+from redirectible.engine.browser_verify import browser_check, playwright_available
+from redirectible.engine.canary_payload import nonce_payloads
+from redirectible.engine.controls import baseline_control, negative_control
+from redirectible.engine.finding import Finding, Severity
+from redirectible.engine.probe import AsgiFetcher, Fetcher, ProbeConfig, ProbeScheduler
+from redirectible.engine.scanner import Scanner
+from redirectible.engine.verify import BrowserCheck, L3Outcome, Tier, verify
+from redirectible.lab.app import create_app
+from redirectible.lab.manifest import CANARY_HOST, MANIFEST, LabEndpoint
+
+TRUSTED_BASE = Origin("https", "trusted.com", None)
+LAB_AUTHORITY = "lab.test"
+
+#: Ground-truth confidence tier each vulnerable endpoint should reach. Kept here
+#: rather than in the Step 3 manifest to avoid churning that committed contract;
+#: it may fold into the manifest in a later step.
+EXPECTED_TIER: dict[str, Tier] = {
+    "/vuln/startswith": Tier.L4_OOB_PROVEN,
+    "/vuln/substring": Tier.L4_OOB_PROVEN,
+    "/vuln/regex_subdomain": Tier.L4_OOB_PROVEN,
+    "/vuln/decode_once": Tier.L4_OOB_PROVEN,
+    "/vuln/denylist_double_slash": Tier.L4_OOB_PROVEN,
+    "/vuln/denylist_protocol": Tier.L4_OOB_PROVEN,
+    "/vuln/denylist_http_prefix": Tier.L4_OOB_PROVEN,
+    "/vuln/sink_location": Tier.L4_OOB_PROVEN,
+    "/vuln/sink_refresh": Tier.L4_OOB_PROVEN,
+    "/vuln/sink_meta": Tier.L4_OOB_PROVEN,
+    "/vuln/sink_chain_3hop": Tier.L4_OOB_PROVEN,
+    "/vuln/sink_authed": Tier.L4_OOB_PROVEN,
+    # Authority-suffix idioms admit no clean nonce path: computed, not observed.
+    "/vuln/netloc_endswith": Tier.L2_CHAIN,
+    "/vuln/hostname_endswith": Tier.L2_CHAIN,
+    # JS sink: a browser is needed to follow it, so only the entry surface fires.
+    "/vuln/sink_js": Tier.L1_HEADER,
+    # Dangerous scheme: client-side code exec, not an off-site navigation.
+    "/vuln/sink_dangerous": Tier.L0_CANDIDATE,
+}
+
+
+def _headers(e: LabEndpoint) -> dict[str, str] | None:
+    return {e.requires_header[0]: e.requires_header[1]} if e.requires_header else None
+
+
+def _entry(e: LabEndpoint) -> str:
+    return f"http://{LAB_AUTHORITY}{e.path}"
+
+
+def _lab_fetcher() -> Fetcher:
+    return ProbeScheduler(
+        AsgiFetcher(create_app(), LAB_AUTHORITY), ProbeConfig(per_host_interval=0.0)
+    )
+
+
+def _canary_fetcher(log_path: Path | None = None) -> Fetcher:
+    return ProbeScheduler(
+        AsgiFetcher(create_sink_app(log_path), "canary"), ProbeConfig(per_host_interval=0.0)
+    )
+
+
+def _scanner(
+    canary: Fetcher | None = None, browser: BrowserCheck | None = None
+) -> Scanner:
+    return Scanner(
+        lab_fetcher=_lab_fetcher(),
+        canary_host=CANARY_HOST,
+        canary_fetcher=canary if canary is not None else _canary_fetcher(),
+        browser_check=browser,
+    )
+
+
+def _endpoint(path: str) -> LabEndpoint:
+    return next(e for e in MANIFEST if e.path == path)
+
+
+VULN_PATHS = [e.path for e in MANIFEST if e.expected == "vuln"]
+SAFE_PATHS = [e.path for e in MANIFEST if e.expected == "safe"]
+
+
+# --- every vulnerable endpoint fires at its expected tier -------------------
+
+@pytest.mark.parametrize("path", VULN_PATHS)
+async def test_vuln_endpoint_detected_at_expected_tier(path: str) -> None:
+    e = _endpoint(path)
+    findings = await _scanner().scan_param(_entry(e), e.param, TRUSTED_BASE, headers=_headers(e))
+    assert findings, f"{path} produced no finding"
+    f = findings[0]
+    assert f.confidence_tier == EXPECTED_TIER[path], (
+        f"{path}: tier {f.confidence_tier.name}, expected {EXPECTED_TIER[path].name}"
+    )
+    assert f.target == _entry(e)
+    assert f.param == e.param
+
+
+# --- the zero-false-positive guarantee, end to end -------------------------
+
+@pytest.mark.parametrize("path", SAFE_PATHS)
+async def test_safe_endpoint_yields_no_finding(path: str) -> None:
+    e = _endpoint(path)
+    findings = await _scanner().scan_param(_entry(e), e.param, TRUSTED_BASE, headers=_headers(e))
+    assert findings == [], f"{path} leaked a finding: {[f.confidence_tier.name for f in findings]}"
+
+
+# --- L4: the canary independently logs the probe's nonce -------------------
+
+async def test_l4_canary_logs_nonce_with_referer(tmp_path: Path) -> None:
+    log_path = tmp_path / "canary.jsonl"
+    scanner = _scanner(canary=_canary_fetcher(log_path))
+    e = _endpoint("/vuln/startswith")
+    findings = await scanner.scan_param(_entry(e), e.param, TRUSTED_BASE)
+    assert findings
+    f = findings[0]
+    assert f.confidence_tier == Tier.L4_OOB_PROVEN
+    assert f.canary_seen is True
+    assert f.canary_nonce is not None
+
+    lines = [json.loads(line) for line in log_path.read_text().splitlines()]
+    # The probe mints several nonces (one per shape); the finding names the one
+    # that was independently observed. It must appear in the sink's own log.
+    match = [h for h in lines if h["nonce"] == f.canary_nonce]
+    assert match, f"nonce {f.canary_nonce} not in canary log"
+    hit = match[0]
+    # The Referer is the exact probe URL that issued the redirect: the lab page
+    # plus the attack payload in the param. That provenance is the whole point.
+    assert hit["referer"].startswith(f"http://{LAB_AUTHORITY}{e.path}?{e.param}=")
+    assert hit["path"] == f"/{f.canary_nonce}"
+
+
+# --- L3 + L4 end to end; L3 degrades to SKIPPED without a browser ----------
+
+async def test_end_to_end_l3_and_l4() -> None:
+    e = _endpoint("/vuln/sink_location")
+    nonce = mint_nonce()
+    payload = nonce_payloads(CANARY_HOST, nonce, "trusted.com")[0]  # userinfo shape
+    v = await verify(
+        _lab_fetcher(),
+        _entry(e),
+        e.param,
+        payload,
+        CANARY_HOST,
+        canary_fetcher=_canary_fetcher(),
+        canary_nonce=nonce,
+        browser_check=browser_check,
+    )
+    # L4 is proven fully offline regardless of the browser.
+    assert v.reached[Tier.L4_OOB_PROVEN]
+    assert v.canary_seen is True
+    # L3 either passed (a real Chromium is present) or skipped (the fallback).
+    assert v.l3_outcome in (L3Outcome.PASSED, L3Outcome.SKIPPED)
+    if not playwright_available() or v.l3_outcome is L3Outcome.SKIPPED:
+        assert not v.reached[Tier.L3_BROWSER]
+
+
+async def test_l3_browser_check_skips_without_chromium() -> None:
+    result = await browser_check("https://example.com")
+    if result.outcome is L3Outcome.PASSED:
+        pytest.skip("a real Chromium is installed; live navigation covered elsewhere")
+    assert result.outcome is L3Outcome.SKIPPED
+
+
+# --- controls --------------------------------------------------------------
+
+async def test_baseline_suppresses_catch_all_offsite() -> None:
+    e = _endpoint("/safe/catch_all_offsite")
+    result = await baseline_control(_lab_fetcher(), _entry(e), e.param)
+    assert result.suppresses
+    assert result.verdict.value == "fixed"
+
+
+async def test_sink_authed_only_confirms_with_session() -> None:
+    e = _endpoint("/vuln/sink_authed")
+    scanner = _scanner()
+    # Without the session header the endpoint exposes no sink: no finding.
+    without = await scanner.scan_param(_entry(e), e.param, TRUSTED_BASE)
+    assert without == []
+    # With the session marker it confirms at L4.
+    with_session = await _scanner().scan_param(
+        _entry(e), e.param, TRUSTED_BASE, headers=_headers(e)
+    )
+    assert with_session
+    assert with_session[0].confidence_tier == Tier.L4_OOB_PROVEN
+
+
+async def test_sink_dangerous_escalates_to_xss() -> None:
+    e = _endpoint("/vuln/sink_dangerous")
+    findings = await _scanner().scan_param(_entry(e), e.param, TRUSTED_BASE)
+    assert findings
+    f = findings[0]
+    assert f.dangerous is True
+    assert f.severity >= Severity.HIGH
+    assert f.severity is Severity.CRITICAL  # javascript: is code execution
+    assert f.surface == "js_sink"
+
+
+async def test_negative_control_suppresses_misfiring_detector() -> None:
+    """A detector that sends even a benign same-site value to the canary is
+    caught by the negative control and nothing is reported."""
+
+    Send = Callable[[dict[str, Any]], Awaitable[None]]
+
+    async def misfire_app(scope: dict[str, Any], receive: object, send: Send) -> None:
+        assert scope["type"] == "http"
+        from urllib.parse import parse_qs
+
+        query = scope.get("query_string", b"").decode()
+        user = parse_qs(query).get("u", [""])[0]
+        # Always 302 to the canary host, echoing input so it looks input-driven.
+        location = f"https://{CANARY_HOST}/landing?u={user}".encode()
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 302,
+                "headers": [(b"location", location)],
+            }
+        )
+        await send({"type": "http.response.body", "body": b""})
+
+    fetcher = ProbeScheduler(
+        AsgiFetcher(misfire_app, LAB_AUTHORITY), ProbeConfig(per_host_interval=0.0)
+    )
+    entry = f"http://{LAB_AUTHORITY}/misfire"
+    # Baseline sees it as input-controlled (echoes the marker)...
+    base = await baseline_control(fetcher, entry, "u")
+    assert not base.suppresses
+    # ...but the negative control catches that a benign same-site value reaches
+    # the canary, so the detector is misfiring here.
+    assert await negative_control(fetcher, entry, "u", CANARY_HOST) is True
+    # The scanner therefore reports nothing.
+    scanner = Scanner(
+        lab_fetcher=fetcher, canary_host=CANARY_HOST, canary_fetcher=_canary_fetcher()
+    )
+    assert await scanner.scan_param(entry, "u", TRUSTED_BASE) == []
+
+
+# --- the scan() aggregator sorts by severity then confidence ---------------
+
+async def test_scan_sorts_by_severity_then_confidence() -> None:
+    from redirectible.engine.scanner import ScanTarget
+
+    targets = [
+        ScanTarget(_entry(_endpoint(p)), _endpoint(p).param, TRUSTED_BASE, _headers(_endpoint(p)))
+        for p in VULN_PATHS
+    ]
+    findings = await _scanner().scan(targets)
+    assert findings
+    assert all(isinstance(f, Finding) for f in findings)
+    keys = [(int(f.severity), int(f.confidence_tier)) for f in findings]
+    assert keys == sorted(keys, reverse=True)
+    # The dangerous-scheme XSS sorts to the top (Critical).
+    assert findings[0].severity is Severity.CRITICAL

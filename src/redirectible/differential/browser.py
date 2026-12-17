@@ -179,6 +179,52 @@ def resolve_origin(raw: str, base: str) -> Origin | None:
     return base_origin
 
 
+def _request_path(authority_region: str) -> str:
+    """Path+query (fragment dropped) a browser GETs, given the string that
+    begins at the authority. Always starts with ``/``."""
+    end = len(authority_region)
+    for sep in _AUTHORITY_END:
+        idx = authority_region.find(sep)
+        if idx != -1 and idx < end:
+            end = idx
+    rest = authority_region[end:]
+    frag = rest.find("#")
+    if frag != -1:
+        rest = rest[:frag]
+    if not rest or rest.startswith("?"):
+        rest = "/" + rest
+    return rest
+
+
+def resolve_navigation(raw: str, base: str) -> tuple[Origin | None, str]:
+    """Like :func:`resolve_origin`, but also return the request path.
+
+    The path is derived by the *same* WHATWG-leaning parsing as the origin, so a
+    caller standing in for the browser (the L4 canary fetch) requests exactly
+    the path the browser would -- not a path reconstructed from prior knowledge.
+    The path is only meaningful for host-bearing origins; it defaults to ``/``.
+    """
+    origin = resolve_origin(raw, base)
+    cleaned = _preprocess(raw)
+    if not cleaned:
+        return origin, "/"
+
+    match = _SCHEME_RE.match(cleaned)
+    if match is not None:
+        scheme = match.group(1).lower()
+        rest = cleaned[match.end() :]
+        if scheme in SPECIAL_SCHEMES:
+            rest = rest.replace("\\", "/").lstrip("/")
+            return origin, _request_path(rest)
+        return origin, "/"
+
+    base_special = _parse_base(base).scheme in SPECIAL_SCHEMES
+    candidate = cleaned.replace("\\", "/") if base_special else cleaned
+    if candidate.startswith("//"):
+        return origin, _request_path(candidate.lstrip("/"))
+    return origin, "/"
+
+
 def default_port(scheme: str) -> int | None:
     """Expose the default port table for callers that need it."""
     return DEFAULT_PORTS.get(scheme.lower())

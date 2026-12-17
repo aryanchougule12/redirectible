@@ -1,0 +1,91 @@
+"""The ``Finding`` record: one reported open-redirect result.
+
+A finding is only emitted when a probe reached at least L1 (a surface resolves
+to the canary) or produced a dangerous-scheme reflection. L2+ findings are
+"confirmed"; L0/L1 are surfaced at lower confidence. Severity reflects impact,
+not just confidence: a bare off-site redirect is Medium, an auth/SSO parameter
+raises it to High (open redirects there enable token theft), and a confirmed
+dangerous-scheme reflection is High/Critical (client-side code execution).
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from enum import IntEnum
+
+from pydantic import BaseModel, Field
+
+from .verify import Tier
+
+#: Parameters where an open redirect is not merely a nuisance: the redirect
+#: target carries, or is returned to alongside, a credential or token, so
+#: sending a user off-site there can leak it (OAuth/SSO/SAML return flows).
+AUTH_PARAMS: frozenset[str] = frozenset(
+    {"redirect_uri", "redirecturi", "relaystate", "return", "returnurl", "callback", "state"}
+)
+
+
+class Severity(IntEnum):
+    """Ordered so comparisons (``>= HIGH``) work."""
+
+    LOW = 0
+    MEDIUM = 1
+    HIGH = 2
+    CRITICAL = 3
+
+    @property
+    def label(self) -> str:
+        return self.name.capitalize()
+
+
+class ChainHop(BaseModel):
+    """One hop in the resolved chain, flattened for serialization."""
+
+    url: str
+    status: int
+    surface: str | None = None
+    target: str | None = None
+    resolved_origin: str | None = None
+
+
+class Finding(BaseModel):
+    """A single reported result from the scanner."""
+
+    target: str
+    param: str | None
+    payload: str
+    surface: str | None = None
+    chain: list[ChainHop] = Field(default_factory=list)
+    browser_final_origin: str | None = None
+    confidence_tier: Tier
+    fooled_validators: list[str] = Field(default_factory=list)
+    disagreement_score: int = 0
+    canary_nonce: str | None = None
+    canary_seen: bool = False
+    final_host: str | None = None
+    dangerous: bool = False
+    severity: Severity
+    reproduced: bool = False
+    stop_reason: str = ""
+    timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))
+
+    @property
+    def confirmed(self) -> bool:
+        """L2+ is the default report bar; L0/L1 are lower-confidence signals."""
+        return self.confidence_tier >= Tier.L2_CHAIN
+
+    model_config = {"frozen": True}
+
+
+def classify_severity(param: str | None, *, dangerous: bool, scheme: str | None) -> Severity:
+    """Impact of a confirmed redirect at *param*.
+
+    Dangerous-scheme success is client-side code exec: ``javascript:`` is
+    Critical, other dangerous schemes (``data:``, ``vbscript:``) High. Otherwise
+    an auth/SSO parameter is High (token theft), a plain redirect Medium.
+    """
+    if dangerous:
+        return Severity.CRITICAL if scheme == "javascript" else Severity.HIGH
+    if param is not None and param.strip().lower() in AUTH_PARAMS:
+        return Severity.HIGH
+    return Severity.MEDIUM

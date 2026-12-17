@@ -1,0 +1,248 @@
+"""The scan loop: controls -> ranked nonce probes -> ladder -> double-confirm.
+
+``scan_param`` is the heart of the engine. For one (endpoint, param) it runs the
+false-positive controls, then probes a ranked set of payloads -- each carrying
+its own one-time canary nonce so an out-of-band hit is attributable to exactly
+that probe -- climbs the L0-L4 ladder for each, keeps the strongest, and
+re-verifies every confirmed (L2+) hit with a fresh nonce before emitting it.
+Nothing that the baseline suppresses or the negative control flags is reported.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+
+from ..canary.sink import mint_nonce
+from ..differential.origin import Origin
+from ..differential.panel import DifferentialResult, evaluate
+from .canary_payload import nonce_payloads
+from .chain import ChainResult
+from .controls import baseline_control, negative_control
+from .finding import ChainHop, Finding, Severity, classify_severity
+from .probe import Fetcher
+from .rank import generate_ranked
+from .verify import BrowserCheck, Tier, Verification, verify
+
+
+@dataclass(frozen=True)
+class ScanTarget:
+    """One (endpoint, param) to scan, with its in-scope trusted origin."""
+
+    entry: str
+    param: str | None
+    trusted_base: Origin
+    headers: dict[str, str] | None = None
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """One payload to probe, with its differential verdict."""
+
+    payload: str
+    result: DifferentialResult
+    nonce: str | None  # set for canary (L4-capable) payloads
+    shape_index: int | None  # index into nonce_payloads, for re-minting
+
+
+def _sort_key(c: Candidate) -> tuple[int, int, int, str]:
+    dangerous_rank = 1 if c.result.is_dangerous_scheme else 0
+    return (-c.result.disagreement_score, dangerous_rank, len(c.payload), c.payload)
+
+
+def _build_candidates(
+    trusted_base: Origin, canary_host: str, *, max_dangerous: int = 3
+) -> list[Candidate]:
+    """Canary nonce payloads (one fresh nonce each) plus dangerous-scheme ones."""
+    host = trusted_base.host
+    if host is None:
+        raise ValueError("trusted base must have a host")
+    cands: list[Candidate] = []
+
+    # One nonce per shape so an OOB hit maps to exactly one payload.
+    probe_nonce = mint_nonce()
+    shapes = nonce_payloads(canary_host, probe_nonce, host, trusted_base.scheme)
+    for i in range(len(shapes)):
+        nonce = mint_nonce()
+        payload = nonce_payloads(canary_host, nonce, host, trusted_base.scheme)[i]
+        cands.append(Candidate(payload, evaluate(payload, trusted_base), nonce, i))
+
+    # Dangerous-scheme escalation payloads (javascript:/data:) carry no nonce;
+    # they prove client-side code exec, not an off-site navigation.
+    seen = {c.payload for c in cands}
+    for rp in generate_ranked(trusted_base, canary_host, max_candidates=150, depth=1):
+        if not rp.result.is_dangerous_scheme or rp.payload in seen:
+            continue
+        cands.append(Candidate(rp.payload, rp.result, None, None))
+        seen.add(rp.payload)
+        if sum(1 for c in cands if c.result.is_dangerous_scheme) >= max_dangerous:
+            break
+
+    cands.sort(key=_sort_key)
+    return cands
+
+
+def _chain_hops(chain: ChainResult) -> list[ChainHop]:
+    return [
+        ChainHop(
+            url=h.url,
+            status=h.status,
+            surface=h.surface.value if h.surface else None,
+            target=h.target,
+            resolved_origin=h.resolved_origin.url if h.resolved_origin else None,
+        )
+        for h in chain.hops
+    ]
+
+
+def _surface_of(v: Verification) -> str | None:
+    if v.chain.hops and v.chain.hops[-1].surface is not None:
+        return v.chain.hops[-1].surface.value
+    if v.l1_surfaces:
+        return v.l1_surfaces[0]
+    return None
+
+
+#: Surfaces where a dangerous-scheme value is actually executed client-side. A
+#: ``javascript:`` in a ``Location``/``Refresh``/``meta`` redirect is inert (the
+#: browser will not navigate to it), so only a script sink escalates to XSS.
+_CLIENT_SIDE_SURFACES = {"js_sink"}
+
+
+def _is_xss(v: Verification) -> bool:
+    """A dangerous scheme reaching a client-side execution sink: real code exec."""
+    return v.dangerous and _surface_of(v) in _CLIENT_SIDE_SURFACES
+
+
+@dataclass
+class Scanner:
+    """Drives the lab/target fetcher and (optionally) the canary + browser."""
+
+    lab_fetcher: Fetcher
+    canary_host: str
+    canary_fetcher: Fetcher | None = None
+    browser_check: BrowserCheck | None = None
+    max_hops: int = 10
+
+    async def _verify(self, c: Candidate, entry: str, param: str | None,
+                      headers: dict[str, str] | None) -> Verification:
+        use_canary = self.canary_fetcher is not None and c.nonce is not None
+        return await verify(
+            self.lab_fetcher,
+            entry,
+            param,
+            c.payload,
+            self.canary_host,
+            canary_fetcher=self.canary_fetcher if use_canary else None,
+            canary_nonce=c.nonce if use_canary else None,
+            browser_check=self.browser_check,
+            max_hops=self.max_hops,
+            headers=headers,
+        )
+
+    async def scan_param(
+        self,
+        entry: str,
+        param: str | None,
+        trusted_base: Origin,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> list[Finding]:
+        """Return findings for one (endpoint, param), after controls + ladder."""
+        baseline = await baseline_control(self.lab_fetcher, entry, param, headers)
+        if baseline.suppresses:
+            return []
+        if await negative_control(self.lab_fetcher, entry, param, self.canary_host, headers):
+            return []  # detector misfires here; everything is suspect
+
+        candidates = _build_candidates(trusted_base, self.canary_host)
+        verifications = await asyncio.gather(
+            *(self._verify(c, entry, param, headers) for c in candidates)
+        )
+        pairs = list(zip(candidates, verifications, strict=True))
+
+        # Keep the most impactful: severity first (a client-side XSS outranks a
+        # bare off-site redirect even at lower confidence), then tier, then score.
+        def strength(pair: tuple[Candidate, Verification]) -> tuple[int, int, int]:
+            c, v = pair
+            final = v.chain.final_origin
+            sev = classify_severity(
+                param, dangerous=_is_xss(v), scheme=final.scheme if final else None
+            )
+            return (int(sev), int(v.tier), c.result.disagreement_score)
+
+        best_c, best_v = max(pairs, key=strength)
+
+        emit = (
+            best_v.reached[Tier.L1_HEADER]
+            or best_v.tier >= Tier.L2_CHAIN
+            or _is_xss(best_v)
+        )
+        if not emit:
+            return []
+
+        reproduced = False
+        if best_v.tier >= Tier.L2_CHAIN:
+            reproduced = await self._double_confirm(best_c, entry, param, trusted_base, headers)
+            if not reproduced:
+                return []  # confirmed hit that would not reproduce: drop
+
+        final = best_v.chain.final_origin
+        xss = _is_xss(best_v)
+        severity: Severity = classify_severity(
+            param, dangerous=xss, scheme=final.scheme if final else None
+        )
+        finding = Finding(
+            target=entry,
+            param=param,
+            payload=best_c.payload,
+            surface=_surface_of(best_v),
+            chain=_chain_hops(best_v.chain),
+            browser_final_origin=None,
+            confidence_tier=best_v.tier,
+            fooled_validators=list(best_c.result.fooled_validators),
+            disagreement_score=best_c.result.disagreement_score,
+            canary_nonce=best_v.canary_nonce,
+            canary_seen=best_v.canary_seen,
+            final_host=best_v.final_host,
+            dangerous=xss,
+            severity=severity,
+            reproduced=reproduced,
+            stop_reason=best_v.notes,
+        )
+        return [finding]
+
+    async def scan(self, targets: list[ScanTarget]) -> list[Finding]:
+        """Scan every target concurrently; findings sorted by severity then tier."""
+        results = await asyncio.gather(
+            *(
+                self.scan_param(t.entry, t.param, t.trusted_base, headers=t.headers)
+                for t in targets
+            )
+        )
+        findings = [f for group in results for f in group]
+        findings.sort(key=lambda f: (int(f.severity), int(f.confidence_tier)), reverse=True)
+        return findings
+
+    async def _double_confirm(
+        self,
+        candidate: Candidate,
+        entry: str,
+        param: str | None,
+        trusted_base: Origin,
+        headers: dict[str, str] | None,
+    ) -> bool:
+        """Re-verify a confirmed hit with a fresh nonce; True if it reproduces."""
+        if candidate.shape_index is None or trusted_base.host is None:
+            # No nonce-bearing shape to re-mint (e.g. dangerous payload): re-run as-is.
+            v = await self._verify(candidate, entry, param, headers)
+            return v.tier >= Tier.L2_CHAIN
+        nonce2 = mint_nonce()
+        payload2 = nonce_payloads(
+            self.canary_host, nonce2, trusted_base.host, trusted_base.scheme
+        )[candidate.shape_index]
+        recheck = Candidate(
+            payload2, evaluate(payload2, trusted_base), nonce2, candidate.shape_index
+        )
+        v = await self._verify(recheck, entry, param, headers)
+        return v.tier >= Tier.L2_CHAIN

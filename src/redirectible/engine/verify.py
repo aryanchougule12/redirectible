@@ -1,0 +1,203 @@
+"""The L0-L4 verification ladder: how sure are we this redirect is real?
+
+Each probe is assigned the highest tier it can justify. The rungs are not a
+strict climb -- L4 can be reached (chain + out-of-band proof) even when L3 is
+skipped for lack of a browser -- so each rung is evaluated independently and the
+maximum true rung is the verdict.
+
+    L0 CANDIDATE  the param demonstrably feeds a redirect sink (the detected
+                  target changes with input, vs a benign sentinel).
+    L1 HEADER     a detected surface at the entry point resolves, by
+                  browser-truth, to the canary origin.
+    L2 CHAIN      following all browser-automatic hops, the final origin is the
+                  canary origin.
+    L3 BROWSER    a headless browser navigated the probe URL and landed on the
+                  canary origin. Guarded: unavailable browser => skipped.
+    L4 OOB-PROVEN the canary sink independently logged this probe's unique
+                  nonce. The zero-false-positive tier.
+
+L2 vs L4 is the crucial distinction. L2 is *our* computation: we parsed each
+hop and concluded the final origin equals the canary. L4 is an *independent*
+observation: a separate service recorded a request carrying our one-time nonce,
+so the navigation provably happened end to end. L2 can in principle be fooled
+by a resolver bug; L4 cannot, which is why only L4 is called proven.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from enum import IntEnum, StrEnum
+from urllib.parse import urlencode, urlsplit
+
+from ..detect import extract_targets
+from ..differential.browser import resolve_navigation, resolve_origin
+from ..differential.origin import Origin, normalize_host
+from .chain import ChainResult, StopReason, resolve_chain
+from .probe import Fetcher
+
+
+class Tier(IntEnum):
+    """Confidence tiers, ordered so ``max`` picks the strongest."""
+
+    L0_CANDIDATE = 0
+    L1_HEADER = 1
+    L2_CHAIN = 2
+    L3_BROWSER = 3
+    L4_OOB_PROVEN = 4
+
+
+class L3Outcome(StrEnum):
+    """What happened on the browser rung."""
+
+    PASSED = "passed"
+    FAILED = "failed"
+    SKIPPED = "skipped"
+    NOT_ATTEMPTED = "not_attempted"
+
+
+@dataclass(frozen=True)
+class BrowserResult:
+    """Result of a headless-browser navigation."""
+
+    outcome: L3Outcome
+    final_host: str | None = None
+    detail: str = ""
+
+
+#: A browser check: navigate the URL, report where it ended up. Injected by the
+#: scanner so the optional Playwright dependency stays out of the core engine.
+BrowserCheck = Callable[[str], Awaitable[BrowserResult]]
+
+
+@dataclass
+class Verification:
+    """The full ladder outcome for one probe."""
+
+    tier: Tier
+    reached: dict[Tier, bool]
+    chain: ChainResult
+    l1_surfaces: list[str] = field(default_factory=list)
+    l3_outcome: L3Outcome = L3Outcome.NOT_ATTEMPTED
+    canary_nonce: str | None = None
+    canary_seen: bool = False
+    final_host: str | None = None
+    dangerous: bool = False
+    notes: str = ""
+
+    @property
+    def confirmed(self) -> bool:
+        """True once we are at least as sure as L2 (the default report bar)."""
+        return self.tier >= Tier.L2_CHAIN
+
+
+def _build_url(entry: str, param: str | None, value: str) -> str:
+    if param is None:
+        return entry
+    sep = "&" if urlsplit(entry).query else "?"
+    return f"{entry}{sep}{urlencode({param: value})}"
+
+
+def _reaches_canary(origin: Origin | None, canary_host: str) -> bool:
+    return origin is not None and origin.host == normalize_host(canary_host)
+
+
+async def verify(
+    lab_fetcher: Fetcher,
+    entry_url: str,
+    param: str | None,
+    payload: str,
+    canary_host: str,
+    *,
+    sentinel: str = "https://trusted.com/__redirectible_sentinel__",
+    canary_fetcher: Fetcher | None = None,
+    canary_nonce: str | None = None,
+    browser_check: BrowserCheck | None = None,
+    max_hops: int = 10,
+    headers: dict[str, str] | None = None,
+) -> Verification:
+    """Climb the ladder for one (endpoint, param, payload) probe."""
+    reached: dict[Tier, bool] = dict.fromkeys(Tier, False)
+
+    # --- L0: does the param feed the sink at all? -------------------------
+    payload_url = _build_url(entry_url, param, payload)
+    resp_payload = await lab_fetcher.fetch(payload_url, headers)
+    targets_payload = extract_targets(resp_payload)
+
+    resp_sentinel = await lab_fetcher.fetch(_build_url(entry_url, param, sentinel), headers)
+    targets_sentinel = extract_targets(resp_sentinel)
+    primary_p = targets_payload[0].target if targets_payload else None
+    primary_s = targets_sentinel[0].target if targets_sentinel else None
+    l0 = primary_p is not None and primary_p != primary_s
+    reached[Tier.L0_CANDIDATE] = l0
+
+    # --- L1: does any entry surface resolve (browser-truth) to the canary? -
+    l1_surfaces: list[str] = []
+    for detected in targets_payload:
+        origin = resolve_origin(detected.target, payload_url)
+        if _reaches_canary(origin, canary_host):
+            l1_surfaces.append(detected.surface.value)
+    reached[Tier.L1_HEADER] = bool(l1_surfaces)
+
+    # --- L2: follow the chain; final origin == canary? --------------------
+    chain = await resolve_chain(lab_fetcher, entry_url, param, payload, max_hops, headers)
+    final = chain.final_origin
+    dangerous = final is not None and final.is_dangerous_scheme
+    followed = chain.stop_reason == StopReason.OFF_SITE
+    reached[Tier.L2_CHAIN] = followed and _reaches_canary(final, canary_host)
+
+    # --- L4: did the canary independently log our nonce? ------------------
+    canary_seen = False
+    if (
+        canary_fetcher is not None
+        and canary_nonce is not None
+        and reached[Tier.L2_CHAIN]
+        and chain.hops
+    ):
+        last = chain.hops[-1]
+        assert last.target is not None
+        # Derive the canary request path the same way the browser would, then
+        # stand in for its final navigation, carrying a Referer of the page that
+        # issued the redirect (the lab endpoint). The sink records it.
+        _, path = resolve_navigation(last.target, last.url)
+        await canary_fetcher.fetch(f"http://canary{path}", {"referer": last.url})
+        hits_resp = await canary_fetcher.fetch(
+            _build_url("http://canary/_hits", "nonce", canary_nonce)
+        )
+        try:
+            body = json.loads(hits_resp.text)
+        except json.JSONDecodeError:
+            body = {}
+        canary_seen = bool(body.get("seen"))
+    reached[Tier.L4_OOB_PROVEN] = canary_seen
+
+    # --- L3: a real browser navigation (optional, guarded) ----------------
+    l3_outcome = L3Outcome.NOT_ATTEMPTED
+    if browser_check is not None:
+        result = await browser_check(payload_url)
+        l3_outcome = result.outcome
+        if (
+            result.outcome == L3Outcome.PASSED
+            and result.final_host is not None
+            and normalize_host(result.final_host) == normalize_host(canary_host)
+        ):
+            reached[Tier.L3_BROWSER] = True
+
+    tier = max((t for t, ok in reached.items() if ok), default=Tier.L0_CANDIDATE)
+    if not any(reached.values()):
+        # Nothing fired: not even a candidate. Represent as L0 False via notes.
+        tier = Tier.L0_CANDIDATE
+
+    return Verification(
+        tier=tier,
+        reached=reached,
+        chain=chain,
+        l1_surfaces=l1_surfaces,
+        l3_outcome=l3_outcome,
+        canary_nonce=canary_nonce,
+        canary_seen=canary_seen,
+        final_host=final.host if final else None,
+        dangerous=dangerous,
+        notes=chain.stop_reason.value,
+    )

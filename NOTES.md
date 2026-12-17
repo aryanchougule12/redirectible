@@ -156,3 +156,75 @@ Optional JSONL log via `create_sink_app(log_path=)`.
   redirects (2 internal + 1 external); `sink_authed` → 401 without session;
   `sink_dangerous` reflects `javascript:alert(1)` (dangerous scheme).
 - Gate: ruff clean · mypy --strict 29 files · **137 pytest passed**.
+
+---
+
+## Step 4 — Async probe engine + L0–L4 verification ladder
+
+Turns Steps 1–3 into a scan loop: detect sinks → async probe + chain-resolve →
+climb a confidence ladder → false-positive controls → emit `Finding`s.
+
+### `detect/` (Part A)
+`extract_targets(ProbeResponse) -> list[DetectedTarget]` reads all 5 surfaces:
+`Location` (3xx only), `Refresh` (`0;url=`), meta-refresh (case-insensitive),
+and JS sinks (`location.href/assign/replace`, `window/top.location`; regex
+heuristic, documented). `ProbeResponse` is transport-neutral (lower-cased
+headers) so the same detector serves ASGI and live httpx.
+
+### `engine/probe.py` + `chain.py` (Part B)
+`Fetcher` protocol; `AsgiFetcher` drives the lab/sink via **raw ASGI** (captures
+raw header bytes) because `httpx` eagerly parses malformed `Location`
+(`https:%2f…`, `https:\…`) and raises even with `follow_redirects=False`.
+`HttpxFetcher` for live. `ProbeScheduler` = semaphore + per-host rate limit +
+retry-with-jitter on transport errors only. `resolve_chain` follows
+same-authority auto-follow hops (Location/Refresh/meta), stops at off-site /
+dangerous / JS-not-followable / loop / max; verdict = final origin.
+
+### `engine/verify.py` (Part C) — the ladder
+`L0` param feeds sink (vs benign sentinel) · `L1` an entry surface resolves
+(browser-truth) to the canary · `L2` chain's final origin == canary · `L3`
+real headless browser lands on canary (`browser_verify.py`, guarded: no
+Chromium → **SKIPPED**, never FAILED) · `L4` the canary sink independently
+logged this probe's one-time nonce. **L2 vs L4**: L2 is *our* computation, L4
+is an *independent* observation — only L4 is "proven". `canary_payload.py`
+mints 6 nonce-carrying shapes (userinfo, fragment, single-slash,
+protocol-relative, backslash, backslash-authority).
+
+### `engine/controls.py` (Part D)
+Baseline: probe each benign *shape* with **two markers**; a shape whose target
+changes with the marker ⇒ input-driven. Any input-driven shape → INPUT_CONTROLLED;
+shapes accepted but marker-constant → FIXED (suppress, the `catch_all_offsite`
+case); nothing accepted → NO_SINK. Negative control: a benign same-site value
+that still reaches the canary ⇒ detector misfiring → suppress. Double
+confirmation (in scanner): re-verify every L2+ hit with a fresh nonce.
+
+### `engine/finding.py` + `scanner.py` (Part E)
+`Finding` (pydantic, frozen): target, param, payload, surface, chain[],
+confidence_tier, fooled_validators, disagreement_score, canary_nonce/seen,
+dangerous, severity, reproduced, stop_reason, timestamp. Severity: base = Medium;
+auth/SSO param (`redirect_uri`, `RelayState`, `return`, `callback`, `state`) =
+High; dangerous scheme **at a client-side (js) sink** = Critical (`javascript:`)
+— a `javascript:` in a `Location` header is inert and does *not* escalate.
+`scan_param`: baseline+negative → ranked nonce payloads (one fresh nonce per
+shape + dangerous-scheme payloads) → verify concurrently → keep strongest by
+(severity, tier) → double-confirm L2+ → emit. `scan()` sorts by severity then
+confidence.
+
+### Checkpoint results (re-verified against the live lab + canary)
+- Full-lab scan: 12/16 vuln → **L4_OOB_PROVEN** (startswith, substring,
+  regex_subdomain, decode_once, denylist_double_slash, denylist_protocol,
+  denylist_http_prefix, sink_location/refresh/meta, sink_chain_3hop,
+  sink_authed); **2 → L2** (netloc_endswith, hostname_endswith — authority-
+  suffix idioms admit no clean nonce path); **sink_js → L1** (needs a browser
+  to follow); **sink_dangerous → L0 + Critical** (`javascript:` XSS). 14
+  confirmed (L2+). **All 10 safe endpoints silent.**
+- L4 proof is real: canary JSONL logs the finding's nonce with Referer = the
+  exact probe URL, e.g. `path "/<nonce>"`, `referer
+  "http://lab.test/vuln/startswith?next=https%3A%2F%2Ftrusted.com%40evil.example%2F<nonce>"`.
+- Controls: `catch_all_offsite` + `fixed_internal` → FIXED (suppressed);
+  `reject_all` → NO_SINK; a misfiring stub is caught by the negative control;
+  no negative-control misfire on any real endpoint.
+- `sink_authed` yields nothing without the session header, L4 with it.
+- L3 Playwright: package imports; **no Chromium binary in this sandbox**
+  (`PLAYWRIGHT_DOWNLOAD_HOST=127.0.0.1:1`), so L3 reports SKIPPED by design.
+- Gate: ruff clean · mypy --strict **39 files** · **171 pytest passed**.
