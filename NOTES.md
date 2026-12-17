@@ -646,3 +646,28 @@ Benchmark: 40→42 endpoints (25 vuln / 17 safe); recall rose 22/24 → 23/25
 (0.92); baseline bumped 0.9167 → 0.92 (recall legitimately rose); FP still 0;
 tiers L4:20 L2:3 L1:1 L0:1.
 Gate green: ruff, mypy --strict (79 files), pytest (356), bench exit 0.
+
+## Part 6 — detection surfaces, docs & benchmark refresh
+
+A consolidation/polish part. No new *auto-navigating* response surface exists to
+confirm headlessly (Location/Refresh/meta already confirm at L4; JS and DOM need
+a browser), so recall does not rise and the baseline stays 0.92 — on purpose.
+
+- Broadened the shared JS-sink detection surface (`detect/surfaces.py`,
+  `_JS_SINKS`): every window proxy now counts — `window`/`self`/`top`/`parent`/
+  `document`.location, with or without `.href`, plus `assign`/`replace`/`open`.
+  A URL literal is still required; a bare `var location = "…"` is NOT a sink (no
+  proxy, no `.href`), so variable declarations don't misfire. `extract_targets`
+  feeds the chain/verify/scanner/controls, so this is a real engine-wide
+  detection improvement, not just a report tweak.
+- JS sinks still confirm only at L1 headlessly (a browser is needed to follow
+  them), so broadening them adds no manifest endpoint and cannot change recall
+  or FP. Verified: bench still 23/25, FP 0.
+- Tests: new `tests/test_surfaces.py` pins the full response-surface taxonomy
+  (Location/Refresh/meta/JS) and every broadened JS proxy form, plus the
+  negative `var location` case.
+- Docs: METHODOLOGY gains a "Response surfaces" subsection enumerating the whole
+  taxonomy; README roadmap records Part 6 and states recall is unchanged.
+
+Benchmark unchanged: 42 endpoints (25 vuln / 17 safe), recall 23/25 = 92%, FP 0.
+Gate green: ruff, mypy --strict, pytest, bench exit 0.

@@ -364,6 +364,15 @@ redirectible hunt example.com --targets-file urls.txt --authorized
   browser-required candidates — surfaced honestly, never counted as confirmed.
   One new vulnerable endpoint (plus a hardened counterpart); recall rose
   22/24 → 23/25.
+- **Detection surfaces & docs** — shipped: the engine's client-side sink
+  detection now covers every window proxy (`document.location`, `self.location`,
+  `top`/`parent`, and `window.location.href`), not just `location.href`, so a
+  redirect written any of those ways is read on the same footing; a bare
+  `var location = …` is deliberately not treated as a sink. The response-surface
+  taxonomy (`Location`/`Refresh`/meta-refresh/JS sinks/DOM candidates) is
+  documented in [`METHODOLOGY.md`](METHODOLOGY.md). This broadens detection
+  coverage without adding any auto-confirmable surface, so recall stays 23/25
+  and the zero-false-positive guarantee is unchanged.
 
 ## Documentation
 

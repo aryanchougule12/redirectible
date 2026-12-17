@@ -63,6 +63,28 @@ so it is tried first. The score ranks *likelihood of bypassing an unknown
 validator*; it is deliberately not a claim about how common each idiom is in the
 wild.
 
+### Response surfaces (where a redirect is read from)
+
+A redirect can be conveyed on more than the `Location` header, so the engine
+reads every surface a browser would act on and records which one carried the
+target (the surface is part of the finding). `extract_targets`
+(`src/redirectible/detect/surfaces.py`) covers:
+
+- **`Location` header** on a 3xx — the classic case; followed automatically, so
+  it confirms up to L4.
+- **`Refresh` header** and **`<meta http-equiv="refresh">`** — timed redirects a
+  browser follows automatically; also L4-capable.
+- **Client-side JS navigation sinks** — `location.href =`,
+  `location.assign(…)`, `location.replace(…)`, `window.open(…)`, and the
+  equivalents on every window proxy (`window`/`self`/`top`/`parent`/`document`),
+  e.g. `document.location = "…"` or `self.location.href = "…"`. A URL *literal*
+  is required; a bare `var location = "…"` is not a sink. These need a real
+  browser to follow, so they confirm at L1 (entry surface) headlessly.
+- **DOM-based gadgets** — a sink fed by an attacker-influenceable DOM *source*
+  (`location.hash`/`search`/…, `document.URL`/…, `window.name`) with no URL
+  literal. Detected by `extract_dom_sinks` and reported as browser-required
+  candidates only (see below); never counted toward recall.
+
 ## 2. Payload generation (mutation grammar)
 
 Payloads are generated compositionally from a grammar of bypass primitives that

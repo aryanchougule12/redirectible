@@ -78,13 +78,25 @@ _META_REFRESH = re.compile(
 
 # Best-effort client-side navigation sinks. These cannot prove a redirect on
 # their own (no JS is executed here); they flag a candidate for the L3 browser
-# rung to confirm.
+# rung to confirm. All the window-proxy forms (``window``/``self``/``top``/
+# ``parent``/``document``) point at the same navigable ``location``, so each
+# assignment/call surface accepts any of them -- a redirect written
+# ``document.location = "…"`` or ``self.location.href = "…"`` is as real as the
+# bare ``location.href`` form. A URL *literal* is required (a value read from a
+# DOM source has none and is handled by :func:`extract_dom_sinks` instead).
+_NAV_PROXY = r"(?:window|self|top|parent|document)\s*\.\s*location"
 _JS_SINKS = (
-    re.compile(r"location\.href\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE),
-    re.compile(r"location\.assign\(\s*['\"]([^'\"]+)['\"]\s*\)", re.IGNORECASE),
-    re.compile(r"location\.replace\(\s*['\"]([^'\"]+)['\"]\s*\)", re.IGNORECASE),
-    re.compile(r"window\.location\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE),
-    re.compile(r"top\.location\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE),
+    re.compile(r"location\s*\.\s*href\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE),
+    re.compile(_NAV_PROXY + r"(?:\s*\.\s*href)?\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE),
+    re.compile(
+        r"(?:" + _NAV_PROXY + r"|location)\s*\.\s*assign\(\s*['\"]([^'\"]+)['\"]\s*\)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"(?:" + _NAV_PROXY + r"|location)\s*\.\s*replace\(\s*['\"]([^'\"]+)['\"]\s*\)",
+        re.IGNORECASE,
+    ),
+    re.compile(r"(?:window|self|top|parent)\s*\.\s*open\(\s*['\"]([^'\"]+)['\"]", re.IGNORECASE),
 )
 
 
