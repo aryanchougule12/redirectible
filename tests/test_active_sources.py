@@ -7,8 +7,12 @@ prove the crawler never touches the off-host decoy or a robots-disallowed path.
 
 from __future__ import annotations
 
+import urllib.parse
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
+
+import pytest
 
 from redirectible.detect import ProbeResponse
 from redirectible.discovery.active import (
@@ -16,12 +20,38 @@ from redirectible.discovery.active import (
     CrawlSource,
     JsMineSource,
     SitemapSource,
+    render_links,
 )
 from redirectible.discovery.active.jsmine import mine_js
 from redirectible.discovery.active.sitemap import _parse_sitemap
+from redirectible.engine.browser_verify import playwright_available
 from redirectible.engine.probe import AsgiFetcher, Fetcher
 from redirectible.engine.scope import Scope
-from redirectible.lab.app import create_app
+from redirectible.lab.app import SPA_RENDERED_LINK, create_app
+
+
+@dataclass
+class _GraphFetcher:
+    """An offline fetcher serving a fixed path->HTML graph, recording fetches.
+
+    Lets the crawler tests control the link graph exactly, to prove the URL cap
+    and loop-safe dedup without depending on the lab's shape.
+    """
+
+    pages: dict[str, str]
+    seen: list[str] = field(default_factory=list)
+
+    async def fetch(
+        self,
+        url: str,
+        headers: Mapping[str, str] | None = None,
+        *,
+        method: str = "GET",
+        body: bytes | None = None,
+    ) -> ProbeResponse:
+        self.seen.append(url)
+        path = urlsplit(url).path or "/"
+        return ProbeResponse(status_code=200, headers={}, text=self.pages.get(path, ""))
 
 
 @dataclass
@@ -61,7 +91,7 @@ async def _collect(source: object, scope: Scope) -> list[str]:
 
 async def test_crawler_discovers_linked_vuln_endpoints() -> None:
     fetcher = _lab_fetcher()
-    got = await _collect(CrawlSource(fetcher, depth=2), _scope())
+    got = await _collect(CrawlSource(fetcher, max_depth=2), _scope())
     joined = "\n".join(got)
     assert "https://trusted.com/vuln/startswith?next=https://trusted.com/home" in got
     assert "/vuln/substring?url=/account" in joined
@@ -71,30 +101,137 @@ async def test_crawler_discovers_linked_vuln_endpoints() -> None:
 
 async def test_crawler_never_fetches_offhost() -> None:
     fetcher = _lab_fetcher()
-    got = await _collect(CrawlSource(fetcher, depth=3), _scope())
+    # Exhaustive (unbounded depth): the whole graph, including the deep lookalike.
+    got = await _collect(CrawlSource(fetcher), _scope())
     assert not any("evil.example" in u for u in got)
     assert not any("evil.example" in u for u in fetcher.seen)
     assert all("trusted.com" in u for u in fetcher.seen)
 
 
+async def test_crawler_drops_lookalike_host() -> None:
+    # trusted.com.evil.example contains "trusted.com" but its registrable domain
+    # is evil.example -- the scope lock must never fetch or emit it.
+    fetcher = _lab_fetcher()
+    got = await _collect(CrawlSource(fetcher), _scope())
+    assert not any("trusted.com.evil.example" in u for u in got)
+    assert not any("trusted.com.evil.example" in u for u in fetcher.seen)
+
+
 async def test_crawler_respects_robots_disallow() -> None:
     fetcher = _lab_fetcher()
-    got = await _collect(CrawlSource(fetcher, depth=3), _scope())
+    got = await _collect(CrawlSource(fetcher), _scope())
     # /vuln/sink_authed is Disallow'd in robots.txt: discovered as a link but
     # never fetched, and not emitted.
     assert not any("sink_authed" in u for u in got)
     assert not any("sink_authed" in u for u in fetcher.seen)
 
 
-async def test_crawler_respects_depth_limit() -> None:
+async def test_crawler_recurses_past_depth_two_to_a_deep_endpoint() -> None:
+    # The depth-4 "deep-reach" marker is reachable only by recursing past the
+    # old depth-2 limit: / -> /pages/more -> /pages/level3 -> /pages/level4.
+    capped = _lab_fetcher()
+    got_capped = await _collect(CrawlSource(capped, max_depth=2), _scope())
+    assert not any("deep-reach" in u for u in got_capped)
+
+    exhaustive = _lab_fetcher()
+    got_deep = await _collect(CrawlSource(exhaustive), _scope())
+    assert any("deep-reach" in u for u in got_deep)
+
+
+async def test_crawler_max_depth_ceiling_bounds_recursion() -> None:
+    # netloc_endswith is linked from /pages/more (depth 2). A depth-1 ceiling
+    # never fetches /pages/more, so it is not discovered; depth 2 reaches it.
     shallow = _lab_fetcher()
-    got_shallow = await _collect(CrawlSource(shallow, depth=1), _scope())
-    # netloc_endswith is only linked from /pages/more (one hop deeper).
+    got_shallow = await _collect(CrawlSource(shallow, max_depth=1), _scope())
     assert not any("netloc_endswith" in u for u in got_shallow)
 
-    deep = _lab_fetcher()
-    got_deep = await _collect(CrawlSource(deep, depth=2), _scope())
-    assert any("netloc_endswith" in u for u in got_deep)
+    deeper = _lab_fetcher()
+    got_deeper = await _collect(CrawlSource(deeper, max_depth=2), _scope())
+    assert any("netloc_endswith" in u for u in got_deeper)
+
+
+async def test_crawler_stops_exactly_at_max_urls() -> None:
+    # / links to 10 children, so 11 URLs are reachable; a cap of 5 yields 5.
+    pages = {"/": "".join(f'<a href="/{i}">{i}</a>' for i in range(1, 11))}
+    fetcher = _GraphFetcher(pages)
+    start = "https://cap.test/"
+    source = CrawlSource(fetcher, max_urls=5, start_url=start)
+    got = [u async for u in source.urls(Scope.resolve("cap.test"))]
+    assert len(got) == 5
+
+
+async def test_crawler_dedup_is_loop_safe() -> None:
+    # /a <-> /b is a cycle and /a links to itself; a loop-safe crawl visits each
+    # page once and terminates.
+    pages = {
+        "/": '<a href="/a">a</a>',
+        "/a": '<a href="/b">b</a><a href="/a">self</a>',
+        "/b": '<a href="/a">back</a>',
+    }
+    fetcher = _GraphFetcher(pages)
+    start = "https://loop.test/"
+    source = CrawlSource(fetcher, start_url=start)
+    got = [u async for u in source.urls(Scope.resolve("loop.test"))]
+    paths = sorted(urlsplit(u).path for u in got)
+    assert paths == ["/", "/a", "/b"]
+    for page in ("/", "/a", "/b"):
+        assert sum(1 for u in fetcher.seen if urlsplit(u).path == page) == 1
+
+
+# --- headless rendering ----------------------------------------------------
+
+
+async def test_crawler_render_finds_js_injected_links() -> None:
+    # /pages/spa builds its one link in script: the static extractor sees none,
+    # but a rendering crawler surfaces it (fake renderer, offline).
+    async def fake_render(url: str) -> list[str] | None:
+        return [SPA_RENDERED_LINK] if url.endswith("/pages/spa") else []
+
+    static = _lab_fetcher()
+    got_static = await _collect(CrawlSource(static), _scope())
+    assert not any("spa-link" in u for u in got_static)
+
+    rendered = _lab_fetcher()
+    source = CrawlSource(rendered, render=True, renderer=fake_render)
+    got_rendered = [u async for u in source.urls(_scope())]
+    assert any("spa-link" in u for u in got_rendered)
+    assert source.render_degraded is False
+
+
+async def test_crawler_render_degrades_cleanly_without_browser() -> None:
+    # A renderer that reports no browser (None): the crawl falls back to static,
+    # flags the degrade, and never crashes.
+    async def no_browser(url: str) -> list[str] | None:
+        return None
+
+    fetcher = _lab_fetcher()
+    source = CrawlSource(fetcher, render=True, renderer=no_browser)
+    got = [u async for u in source.urls(_scope())]
+    assert source.render_degraded is True
+    assert not any("spa-link" in u for u in got)
+    # The static crawl still found the ordinary linked endpoints.
+    assert any("netloc_endswith" in u for u in got)
+
+
+async def test_render_links_extracts_from_rendered_dom() -> None:
+    # The real headless renderer: an anchor injected by script shows up in the
+    # rendered DOM. Skipped cleanly where no browser can launch (Playwright
+    # absent, or present with no Chromium binary -- e.g. CI), since render_links
+    # returns None in exactly that case.
+    if not playwright_available():
+        pytest.skip("Playwright not installed")
+    html = (
+        "<html><body><div id=a></div><script>"
+        "var e=document.createElement('a');"
+        "e.setAttribute('h'+'ref','/x?next=/y');"
+        "document.getElementById('a').appendChild(e);"
+        "</script></body></html>"
+    )
+    url = "data:text/html," + urllib.parse.quote(html)
+    links = await render_links(url)
+    if links is None:
+        pytest.skip("no Chromium browser available")
+    assert "/x?next=/y" in links
 
 
 # --- sitemap ---------------------------------------------------------------

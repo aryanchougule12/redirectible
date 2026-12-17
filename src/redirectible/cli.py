@@ -417,8 +417,9 @@ async def _run_hunt(
     include_subdomains: bool,
     passive_only: bool,
     sources_csv: str | None,
-    depth: int,
+    max_depth: int | None,
     max_urls: int,
+    render: bool,
     rate: float,
     concurrency: int,
     canary: str,
@@ -487,15 +488,22 @@ async def _run_hunt(
         )
 
         sources: list[UrlSource] = []
+        crawl_sources: list[CrawlSource] = []
         passive_enabled = [k for k in enabled if k in _PASSIVE_KEYS]
         if passive_enabled:
             client = await build_passive_client(stack)
             sources.extend(PASSIVE_SOURCES[k](client) for k in passive_enabled)
         for key in (k for k in enabled if k in _ACTIVE_KEYS):
             if key == "crawl":
-                sources.append(
-                    CrawlSource(scoped, depth=depth, max_urls=max_urls, start_url=start)
+                crawl = CrawlSource(
+                    scoped,
+                    max_urls=max_urls,
+                    max_depth=max_depth,
+                    start_url=start,
+                    render=render,
                 )
+                crawl_sources.append(crawl)
+                sources.append(crawl)
             elif key == "sitemap":
                 sources.append(SitemapSource(scoped, max_urls=max_urls, start_url=start))
             elif key == "js":
@@ -509,6 +517,14 @@ async def _run_hunt(
 
         def progress(message: str) -> None:
             con.print(f"[dim]·[/dim] {message}")
+
+        if render and crawl_sources:
+            from .engine.browser_verify import playwright_available
+
+            if not playwright_available():
+                progress(
+                    "render requested but Playwright is unavailable; crawling statically"
+                )
 
         try:
             if stream:
@@ -539,6 +555,9 @@ async def _run_hunt(
             typer.echo(f"Refused mid-hunt: {exc}")
             raise typer.Exit(2) from exc
 
+        if any(c.render_degraded for c in crawl_sources):
+            progress("headless crawl degraded to static (no browser available)")
+
     write_report(list(result.findings), out)
     render_recon(result.recon)
     render_summary(list(result.findings))
@@ -561,10 +580,17 @@ def hunt(
         str | None,
         typer.Option("--sources", help="Comma list: w,cc,urlscan,otx,crawl,sitemap,js."),
     ] = None,
-    depth: Annotated[int, typer.Option("--depth", help="Crawl depth.")] = 2,
+    max_depth: Annotated[
+        int | None,
+        typer.Option("--max-depth", help="Crawl hop ceiling (default: unbounded, exhaustive)."),
+    ] = None,
     max_urls: Annotated[
         int, typer.Option("--max-urls", help="Cap URLs per active source.")
-    ] = 500,
+    ] = 20000,
+    render: Annotated[
+        bool,
+        typer.Option("--render", help="Headless-render pages to find JS-injected links."),
+    ] = False,
     rate: Annotated[
         float, typer.Option("--rate", help="Max requests/second per host.")
     ] = _DEFAULT_RATE,
@@ -628,8 +654,9 @@ def hunt(
             include_subdomains=include_subdomains,
             passive_only=passive_only,
             sources_csv=sources,
-            depth=depth,
+            max_depth=max_depth,
             max_urls=max_urls,
+            render=render,
             rate=rate,
             concurrency=concurrency,
             canary=canary,

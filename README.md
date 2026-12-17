@@ -251,7 +251,7 @@ redirectible hunt example.com --sources crawl,sitemap,js --authorized
 ```
 
 Key `hunt` options: `--stdin`, `--targets-file FILE`, `--include-subdomains`, `--passive-only`,
-`--sources`, `--depth`, `--max-urls`, `--rate`, `--concurrency`,
+`--sources`, `--max-depth`, `--max-urls`, `--render`, `--rate`, `--concurrency`,
 `--canary local|URL`, `--scope FILE`, `--max-candidates`, `--authorized`,
 `--out`, and (streaming) `--stream`, `--workers`, `--queue-size`.
 
@@ -373,6 +373,16 @@ redirectible hunt example.com --targets-file urls.txt --authorized
   documented in [`METHODOLOGY.md`](METHODOLOGY.md). This broadens detection
   coverage without adding any auto-confirmable surface, so recall stays 23/25
   and the zero-false-positive guarantee is unchanged.
+- **Recursive & headless crawler** — shipped: `hunt --sources crawl` now crawls
+  exhaustively (scope-locked, loop-safe), following links to any depth until the
+  frontier empties or a safety bound stops it — `--max-urls` (default 20000), an
+  optional `--max-depth` ceiling, and the shared per-host rate limit. `--render`
+  renders pages in headless Chromium to find links a single-page app injects
+  only after its JavaScript runs, degrading cleanly to a static crawl when no
+  browser is available. New recon lab fixtures (a depth-4 link graph and a
+  script-built SPA link) and tests measure recursion, the URL cap, loop-safe
+  dedup, the scope lock against a lookalike host, and the headless path; the
+  benchmark is unchanged (crawl fixtures are not scanned endpoints).
 
 ## Documentation
 

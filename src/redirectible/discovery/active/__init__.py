@@ -13,6 +13,7 @@ from ...engine.probe import Fetcher
 from ..url_source import UrlSource
 from .crawler import CrawlSource
 from .jsmine import JsMineSource
+from .render import PageRenderer, render_links
 from .sitemap import SitemapSource
 
 ActiveFactory = Callable[[Fetcher], UrlSource]
@@ -29,5 +30,7 @@ __all__ = [
     "ActiveFactory",
     "CrawlSource",
     "JsMineSource",
+    "PageRenderer",
     "SitemapSource",
+    "render_links",
 ]

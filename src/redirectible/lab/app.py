@@ -533,8 +533,53 @@ _INDEX_HTML = f"""<!doctype html><html><head>
 _MORE_HTML = f"""<!doctype html><html><head><title>more</title></head><body>
 <a href="/vuln/netloc_endswith?return=/deep">deep redirect</a>
 <a href="/vuln/regex_subdomain?redirect=/sub">subdomain redirect</a>
+<a href="/pages/level3">deeper pages</a>
+<a href="/pages/spa">app (spa)</a>
 <a href="{OFFHOST_DECOY}">off-host again</a>
 </body></html>"""
+
+#: A lookalike host planted deep in the graph. Its registrable domain is
+#: evil.example, so the scope lock (exact ``trusted.com``) must drop it even
+#: though the string contains "trusted.com".
+LOOKALIKE_DECOY = "https://trusted.com.evil.example/login?next=/home"
+
+# The deep end of the link graph. ``/`` (depth 0) -> /pages/more (1) ->
+# /pages/level3 (2) -> /pages/level4 (3) -> a vuln link (4). A crawl capped at
+# --max-depth 2 never fetches level3/level4, so the depth-4 endpoint is proof
+# that recursion runs past the old depth-2 limit. level4 also links back to
+# level3 and to itself, so a correct crawler visits each once (loop-safe dedup).
+_LEVEL3_HTML = f"""<!doctype html><html><head><title>level 3</title></head><body>
+<a href="/pages/level4">level 4</a>
+<a href="{LOOKALIKE_DECOY}">partner login (lookalike)</a>
+</body></html>"""
+
+#: The query marker on the depth-4 vuln link: a crawl must recurse past depth 2
+#: to ever discover it.
+DEEP_REACH_MARKER = "/vuln/substring?url=/deep-reach"
+
+_LEVEL4_HTML = f"""<!doctype html><html><head><title>level 4</title></head><body>
+<a href="{DEEP_REACH_MARKER}">deep-only redirect</a>
+<a href="/pages/level4">self loop</a>
+<a href="/pages/level3">back to level 3</a>
+</body></html>"""
+
+#: The link a correct headless render must surface from the SPA page. The static
+#: HTML of /pages/spa carries no ``href`` literal at all (the anchor is built in
+#: script), so the static extractor finds nothing there; only a rendered DOM
+#: exposes this link.
+SPA_RENDERED_LINK = "/vuln/regex_subdomain?redirect=/spa-link"
+
+# A single-page-app shell: its one link exists only after the script runs. The
+# "href" string is assembled from fragments so the static regex cannot match it.
+_SPA_HTML = f"""<!doctype html><html><head><title>spa</title></head><body>
+<div id="app"></div>
+<script>
+var dest = "{SPA_RENDERED_LINK}";
+var a = document.createElement("a");
+a.setAttribute("h" + "ref", dest);
+a.textContent = "go";
+document.getElementById("app").appendChild(a);
+</script></body></html>"""
 
 _ROBOTS_TXT = f"""User-agent: *
 Disallow: /vuln/sink_authed
@@ -582,6 +627,15 @@ def _register_recon(app: FastAPI) -> None:
     async def more(request: Request) -> Response:
         return HTMLResponse(_MORE_HTML)
 
+    async def level3(request: Request) -> Response:
+        return HTMLResponse(_LEVEL3_HTML)
+
+    async def level4(request: Request) -> Response:
+        return HTMLResponse(_LEVEL4_HTML)
+
+    async def spa(request: Request) -> Response:
+        return HTMLResponse(_SPA_HTML)
+
     async def robots(request: Request) -> Response:
         return PlainTextResponse(_ROBOTS_TXT)
 
@@ -597,6 +651,9 @@ def _register_recon(app: FastAPI) -> None:
     routes = [
         ("/", index),
         ("/pages/more", more),
+        ("/pages/level3", level3),
+        ("/pages/level4", level4),
+        ("/pages/spa", spa),
         ("/robots.txt", robots),
         ("/sitemap.xml", sitemap),
         ("/static/app.js", app_js),
