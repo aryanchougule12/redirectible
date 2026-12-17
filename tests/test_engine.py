@@ -26,7 +26,13 @@ from redirectible.engine.controls import baseline_control, negative_control
 from redirectible.engine.finding import Finding, Severity
 from redirectible.engine.probe import AsgiFetcher, Fetcher, ProbeConfig, ProbeScheduler
 from redirectible.engine.scanner import Scanner
-from redirectible.engine.verify import BrowserCheck, L3Outcome, Tier, verify
+from redirectible.engine.verify import (
+    BrowserCheck,
+    BrowserResult,
+    L3Outcome,
+    Tier,
+    verify,
+)
 from redirectible.lab.app import create_app
 from redirectible.lab.manifest import CANARY_HOST, CANARY_IP, MANIFEST, LabEndpoint
 
@@ -71,6 +77,9 @@ EXPECTED_TIER: dict[str, Tier] = {
     "/vuln/ip_numeric": Tier.L4_OOB_PROVEN,
     "/vuln/unicode_denylist": Tier.L4_OOB_PROVEN,
     "/vuln/oauth_authorize": Tier.L4_OOB_PROVEN,
+    # Part 5 browser-engine differential: a path-relative '/\\host' the guard
+    # allows and a browser folds to '//host', landing on a clean /<nonce> (L4).
+    "/vuln/relative_path_backslash": Tier.L4_OOB_PROVEN,
 }
 
 
@@ -193,6 +202,39 @@ async def test_l3_browser_check_skips_without_chromium() -> None:
     if result.outcome is L3Outcome.PASSED:
         pytest.skip("a real Chromium is installed; live navigation covered elsewhere")
     assert result.outcome is L3Outcome.SKIPPED
+
+
+async def test_browser_divergence_flags_a_mismatch_with_the_chain() -> None:
+    """When a (stubbed) real browser lands on a different host than the chain
+    computed, that divergence is recorded; when it agrees, it is not, and L3
+    confirms. Uses a fake BrowserCheck so no Chromium is needed."""
+    e = _endpoint("/vuln/sink_location")
+    nonce = mint_nonce()
+    payload = nonce_payloads(CANARY_HOST, nonce, "trusted.com")[0]  # chain -> canary
+
+    async def lands_elsewhere(_url: str) -> BrowserResult:
+        return BrowserResult(L3Outcome.PASSED, final_host="decoy.example")
+
+    async def lands_on_canary(_url: str) -> BrowserResult:
+        return BrowserResult(L3Outcome.PASSED, final_host=CANARY_HOST)
+
+    diverged = await verify(
+        _lab_fetcher(), _entry(e), e.param, payload, CANARY_HOST,
+        canary_fetcher=_canary_fetcher(), canary_nonce=nonce,
+        browser_check=lands_elsewhere,
+    )
+    assert diverged.browser_final_host == "decoy.example"
+    assert diverged.browser_divergence is True
+    assert not diverged.reached[Tier.L3_BROWSER]  # decoy host != canary
+
+    agreed = await verify(
+        _lab_fetcher(), _entry(e), e.param, payload, CANARY_HOST,
+        canary_fetcher=_canary_fetcher(), canary_nonce=nonce,
+        browser_check=lands_on_canary,
+    )
+    assert agreed.browser_final_host == CANARY_HOST
+    assert agreed.browser_divergence is False
+    assert agreed.reached[Tier.L3_BROWSER]
 
 
 # --- controls --------------------------------------------------------------

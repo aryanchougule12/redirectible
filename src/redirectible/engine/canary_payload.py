@@ -30,6 +30,13 @@ defeat validators the shapes above do not:
   blocks the dotted IP string is bypassed. These need a ``canary_ip`` and land
   on ``<canary_ip>/<nonce>``.
 
+Part 5 adds one browser-engine-differential shape: a **path-relative backslash**
+(``/\\<canary>/<nonce>``). A browser folds ``\\`` to ``/``, so the value becomes
+``//<canary>/<nonce>`` -- scheme-relative, i.e. off-site -- while a validator
+that requires a leading ``/`` and rejects ``//`` treats the ``\\`` as a literal
+path character and allows it as "same-site". It lands on a clean ``/<nonce>`` so
+it reaches L4.
+
 Every shape is pinned by ``tests/test_engine.py`` against the live lab + canary.
 """
 
@@ -49,6 +56,9 @@ _SHAPES: tuple[str, ...] = (
     "{scheme}:\\{canary}/{nonce}",  # backslash: fools a "//" and "://" denylist
     "{scheme}://{canary}\\.{trusted}/{nonce}",  # backslash-authority: fools netloc/host suffix
     "{scheme}://{trusted}@{canary_idna}/{nonce}",  # unicode dot: fools an ASCII-substring denylist
+    "/\\{canary}/{nonce}",  # path-relative backslash: a browser folds \ to / so /\host
+    # becomes //host (scheme-relative, off-site), while a "relative path only,
+    # reject //" validator reads \ as a literal path char and allows it.
 )
 
 #: IP-literal shapes (appended only when a ``canary_ip`` is supplied). The nonce

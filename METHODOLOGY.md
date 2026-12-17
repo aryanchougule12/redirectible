@@ -79,6 +79,11 @@ target specific parser gaps, including:
   canonicalizes the alternate encoding to the canary IP `192.0.2.1`)
 - Unicode host normalization — `https://trusted.com@evil。example` (the U+3002
   full stop normalizes via IDNA back to the ASCII canary host)
+- path-relative backslash — `/\evil.example/<nonce>` (a "relative path only,
+  reject `//`" guard reads the `\` as a literal path char and allows it; a
+  browser folds `\`→`/`, making it scheme-relative `//evil.example` — off-site —
+  and it still lands on a clean `/<nonce>`, so it confirms out of band with no
+  browser)
 - dangerous schemes — `javascript:` / `data:` (escalate to XSS when a client-side sink executes them)
 
 Each primitive is parameterised by the trusted base and the attacker (canary)
@@ -113,6 +118,20 @@ confirmed a finding is recorded on it (`injection`: `query`, `path`,
 `body_form:post`, `header:x-forwarded-host`, `query:hpp`, …). Header injection
 reflects a bare host that cannot carry a nonce, so it confirms by followed chain
 (L2) rather than out-of-band (L4).
+
+### DOM-based redirect detection (browser-required candidates)
+
+Some redirects have no server-visible target at all: the destination is read at
+runtime from an attacker-influenceable DOM source (`location.hash`,
+`location.search`, `document.URL`, `document.referrer`, `window.name`) straight
+into a navigation sink (`location.href =`, `location.assign/replace(…)`,
+`window.open(…)`). The server response is identical whatever the attacker puts
+in the fragment, so a header/chain scan is blind to them. The detector
+(`extract_dom_sinks`) flags these gadgets as **browser-required candidates** —
+reporting the source expression, never a resolved URL — and they are kept out of
+the L0–L4 ladder entirely. They are reported honestly as needing a real browser
+(L3) to confirm and **never counted toward recall**, so detecting them cannot
+inflate the benchmark.
 
 ## 3. The verification ladder (L0–L4)
 
@@ -199,10 +218,10 @@ must acknowledge authorized use.
 ## 6. How the benchmark is computed
 
 `redirectible bench` (code in `src/redirectible/benchmark.py`) reads the lab
-manifest as ground truth and runs the full engine against all 40 endpoints with
+manifest as ground truth and runs the full engine against all 42 endpoints with
 the local (in-process) canary and no browser. It then computes:
 
-- **Recall** = confirmed (L2+) vulnerable endpoints / total vulnerable (24).
+- **Recall** = confirmed (L2+) vulnerable endpoints / total vulnerable (25).
 - **False positives** = confirmed findings on any `/safe/` endpoint (must be 0).
   The harness also tracks findings of *any* tier on safe endpoints as a stricter
   tripwire, and fails loudly if either is non-zero.

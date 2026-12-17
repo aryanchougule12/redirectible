@@ -600,3 +600,49 @@ Lab (Part 4), the honest proof of OAuth code theft:
 - Benchmark: 38→40 endpoints (24 vuln / 16 safe); recall rose 21/23 → 22/24
   (0.9167); baseline bumped 0.91 → 0.9167 (recall legitimately rose); FP still 0.
 - Gate green: ruff, mypy --strict (78 files), pytest (337), bench exit 0.
+
+## Part 5 — DOM & browser-engine differential
+
+Two honest additions: one new *confirmable* bypass, and one *detection-only*
+capability that is never allowed to touch recall.
+
+Browser-engine differential (confirmable, no browser needed):
+- New nonce shape `_SHAPES[7]` = `/\{canary}/{nonce}` (path-relative backslash).
+  The navigator already folds `\`→`/` and treats a leading `//` as
+  scheme-relative, so `/\canary/<nonce>` resolves (headlessly, via the Location
+  header + `resolve_navigation`) to `//canary/<nonce>` — off-site, authority =
+  canary, clean `/<nonce>` path — and the canary logs it → L4. IP shapes shift
+  to indices 8,9; re-minting is within-run deterministic so stable indices hold.
+- Lab `/vuln/relative_path_backslash` (next): guard is `value.startswith("/")
+  and not value.startswith("//")` — a real "relative path only" check that
+  forgets `\`. Bypass `/\evil.example/account`. Confirms at L4.
+- Lab `/safe/relative_path_strict` (next): same guard **plus** `_is_clean`
+  (rejects `\` and encoded `\`), so the fold is closed → silent. (It pairs 1:1
+  with the vuln; `/safe/relative_only` already rejected `/\` too.)
+- `validator=None` on both (bespoke handlers, like header_xfh/unicode_denylist),
+  so `test_every_bypassable_validator_has_a_vuln_endpoint` is unaffected.
+
+DOM-sink detector (detection-only, browser-required candidates):
+- `extract_dom_sinks(response)` in `detect/surfaces.py` + `Surface.DOM`. Matches
+  a navigation sink (`location[.href] =`, `location.assign/replace(…)`,
+  `window.open(…)`) whose value contains a DOM source (`location.hash/search/
+  href/pathname`, `document.URL/documentURI/referrer/baseURI`, `window.name`).
+  Returns the *source expression* as the target, never a resolved URL.
+- Kept OUT of `extract_targets` (the L0–L4 ladder is unchanged) and out of the
+  scanner/benchmark, so DOM gadgets never count toward recall. They are honestly
+  reported as needing a real browser (L3) to confirm.
+- Lab fixture `/recon/dom_hash`: UNLISTED (not in MANIFEST) HTML page carrying a
+  `location.hash`/`document.URL` gadget, used by `tests/test_dom.py` as the
+  detector's over-the-wire integration case.
+
+Browser divergence (L3 differential signal):
+- `Verification` gains `browser_final_host` + `browser_divergence`; `Finding`
+  gains `browser_divergence`. When a real L3 browser lands on a different host
+  than the chain computed, divergence is recorded (a parser-differential
+  signal). Only populated when L3 actually runs (never in CI — no Chromium), so
+  no overclaim; covered with a fake `BrowserCheck` in test_engine.
+
+Benchmark: 40→42 endpoints (25 vuln / 17 safe); recall rose 22/24 → 23/25
+(0.92); baseline bumped 0.9167 → 0.92 (recall legitimately rose); FP still 0;
+tiers L4:20 L2:3 L1:1 L0:1.
+Gate green: ruff, mypy --strict (79 files), pytest (356), bench exit 0.
