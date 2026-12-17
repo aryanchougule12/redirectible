@@ -381,3 +381,28 @@ for a URL from two sources. Shutdown test: endless source + mid-run
 
 Gate: ruff clean · mypy --strict 72 files · 259 pytest · bench UNCHANGED
 (14/16=88%, FP0, 706 requests, exit 0).
+
+## Expansion Part 1 — flexible input: stdin + targets file
+
+`discovery/feed.py`: `StdinSource` (reads stdin, lazily, off the event loop via
+`asyncio.to_thread` so a slow upstream never stalls scanners) and
+`TargetsFileSource` (reads a file). Both are plain `UrlSource`s — they feed the
+existing pipeline (scope gate, filter/rank, shared limiter, streaming) untouched.
+`parse_feed_line` skips blanks/`#`-comments/non-URLs; a feed deliberately does
+NOT scope-filter — it yields every valid URL and lets the one central scope gate
+drop + count off-scope/look-alike lines (same pattern as `_RogueSource`), so
+`scope_dropped` reflects piped-in off-scope input (never silently trusted).
+
+CLI: `hunt --stdin` / `--targets-file PATH`; both compose with `--stream`. A feed
+replaces discovery unless `--sources` is also given (you piped URLs in — don't
+also crawl). Missing targets file → `BadParameter`.
+
+Tests: `tests/test_feed.py` — parser units; feed-of-discovered-URLs == discovered
+run (batch and stream, confirmed-set + recon equal); targets-file == stdin;
+off-scope/look-alike dropped (`scope_dropped==2`, none scanned); bounded intake
+under a flood (peak gap ≤12, all scanned). `tests/test_cli.py` — `--targets-file`
+and `--stdin` (real stdin via CliRunner `input=`) run end-to-end against the lab;
+missing file rejected.
+
+Gate: ruff clean · mypy --strict 74 files · 268 pytest · bench UNCHANGED
+(14/16=88%, FP0, exit 0). No new lab endpoints (I/O feature).

@@ -195,6 +195,8 @@ cat report/findings/*/poc.md
 | --- | --- |
 | `redirectible hunt <domain>` | Discover a host's URLs (passive + active), filter to redirect candidates, scan them. |
 | `redirectible hunt <domain> --stream` | Same, but discovery → filter → scan run concurrently with findings streaming out live. |
+| `gau <domain> \| redirectible hunt <domain> --stdin` | Feed a URL list from stdin instead of discovering (composes with `--stream`). |
+| `redirectible hunt <domain> --targets-file urls.txt` | Feed a URL list from a file instead of discovering. |
 | `redirectible scan <url>` | Discover params, probe, climb the ladder, write a report. |
 | `redirectible verify <url> --param P --payload X` | Run one payload and print its tier. |
 | `redirectible canary serve [--port]` | Run the out-of-band canary sink. |
@@ -235,7 +237,7 @@ consolidated report.
 redirectible hunt example.com --sources crawl,sitemap,js --authorized
 ```
 
-Key `hunt` options: `--include-subdomains`, `--passive-only`,
+Key `hunt` options: `--stdin`, `--targets-file FILE`, `--include-subdomains`, `--passive-only`,
 `--sources`, `--depth`, `--max-urls`, `--rate`, `--concurrency`,
 `--canary local|URL`, `--scope FILE`, `--max-candidates`, `--authorized`,
 `--out`, and (streaming) `--stream`, `--workers`, `--queue-size`.
@@ -275,6 +277,27 @@ while discovery is still going — findings print as they land.
 redirectible hunt example.com --stream --workers 8 --rate 10 --authorized
 ```
 
+### Feeds (`--stdin` / `--targets-file`)
+
+Already have a URL list from `gau`, `waybackurls`, `katana`, or a saved file?
+Feed it straight in instead of discovering — redirectible slots into an existing
+recon chain:
+
+```bash
+gau example.com | redirectible hunt example.com --stdin --stream --authorized
+redirectible hunt example.com --targets-file urls.txt --authorized
+```
+
+- A feed goes through the **same pipeline** — scope gate, filter/rank, shared
+  rate limit, streaming — untouched.
+- **Scope is still enforced.** A feed is never trusted blindly: off-scope and
+  look-alike lines (`trusted.com.evil.com`) are dropped by the one central scope
+  gate and counted in the recon's `scope_dropped`, so a piped-in URL for another
+  host is never fetched.
+- **Bounded intake.** Lines are read lazily (stdin off the event loop), so a
+  fast `cat huge.txt |` can't outrun the scanners.
+- Given a feed, discovery is off unless you also pass `--sources` (then both run).
+
 ## Honest limitations
 
 - The benchmark corpus is **self-authored**. It measures reproducibility and
@@ -301,8 +324,12 @@ redirectible hunt example.com --stream --workers 8 --rate 10 --authorized
 - **Streaming pipeline** — shipped: `hunt --stream` runs discovery, filtering
   and scanning concurrently with one shared rate limit and real backpressure
   (see [Streaming](#streaming---stream)).
-- **URLs from stdin** — feed the same streaming pipeline an external URL list
-  (the stages are already decoupled from the discovery sources).
+- **URLs from stdin / file** — shipped: `hunt --stdin` and `--targets-file` feed
+  an external URL list through the same pipeline, scope gate and all
+  (see [Feeds](#feeds---stdin----targets-file)).
+- **Wider injection coverage** — POST/JSON bodies, path and header reflection,
+  HPP/omitted-param behaviours, and more payload families (IP encodings, unicode
+  normalization), each measured by new lab endpoints.
 
 ## Documentation
 

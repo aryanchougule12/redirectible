@@ -262,3 +262,76 @@ def test_hunt_unknown_source_is_rejected(
         ["hunt", "trusted.com", "--sources", "nope", "--authorized", "--rate", "0"],
     )
     assert res.exit_code != 0
+
+
+# --- hunt: feeds (--stdin / --targets-file) ---------------------------------
+
+_FEED_URLS = (
+    "https://trusted.com/vuln/startswith?next=https://trusted.com/x\n"
+    "https://trusted.com/vuln/substring?url=https://trusted.com/y\n"
+)
+
+
+def test_hunt_targets_file_feeds_urls(
+    runner: CliRunner, lab_target: _CountingTarget, tmp_path: Path
+) -> None:
+    feed = tmp_path / "urls.txt"
+    feed.write_text(_FEED_URLS, encoding="utf-8")
+    res = runner.invoke(
+        cli.app,
+        [
+            "hunt",
+            "trusted.com",
+            "--targets-file",
+            str(feed),
+            "--authorized",
+            "--rate",
+            "0",
+            "--out",
+            str(tmp_path / "hunt"),
+        ],
+    )
+    assert res.exit_code == 0, res.stdout
+    assert "candidate" in res.stdout.lower()
+    # Feed replaced discovery: the recon table shows the feed source, not crawl.
+    assert "file" in res.stdout.lower()
+    assert "crawl" not in res.stdout.lower()
+
+
+def test_hunt_stdin_feeds_urls(
+    runner: CliRunner, lab_target: _CountingTarget, tmp_path: Path
+) -> None:
+    res = runner.invoke(
+        cli.app,
+        [
+            "hunt",
+            "trusted.com",
+            "--stdin",
+            "--authorized",
+            "--rate",
+            "0",
+            "--out",
+            str(tmp_path / "hunt"),
+        ],
+        input=_FEED_URLS,
+    )
+    assert res.exit_code == 0, res.stdout
+    assert "candidate" in res.stdout.lower()
+
+
+def test_hunt_targets_file_missing_is_rejected(
+    runner: CliRunner, lab_target: _CountingTarget, tmp_path: Path
+) -> None:
+    res = runner.invoke(
+        cli.app,
+        [
+            "hunt",
+            "trusted.com",
+            "--targets-file",
+            str(tmp_path / "nope.txt"),
+            "--authorized",
+            "--rate",
+            "0",
+        ],
+    )
+    assert res.exit_code != 0

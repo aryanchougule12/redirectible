@@ -428,16 +428,22 @@ async def _run_hunt(
     stream: bool,
     workers: int,
     queue_size: int,
+    stdin: bool,
+    targets_file: Path | None,
 ) -> HuntResult:
     from rich.console import Console
 
     from .differential.origin import Origin
     from .discovery.active import CrawlSource, JsMineSource, SitemapSource
+    from .discovery.feed import StdinSource, TargetsFileSource
     from .discovery.passive import PASSIVE_SOURCES
     from .engine.hunt import run_hunt
     from .engine.scanner import Scanner
     from .engine.scope import Scope, ScopeViolation, target_host
     from .report import render_recon, render_summary, write_report
+
+    if targets_file is not None and not targets_file.exists():
+        raise typer.BadParameter(f"--targets-file {targets_file} does not exist")
 
     if scope_file is not None:
         scope = Scope.from_file(scope_file)
@@ -454,7 +460,15 @@ async def _run_hunt(
     start = target if "://" in target else f"https://{target}"
     _ensure_authorized(_authorized_flag.get(), host)
 
-    enabled = _select_sources(sources_csv, passive_only=passive_only)
+    # A feed (stdin / targets file) supplies URLs someone already gathered. When
+    # a feed is given and no discovery sources were explicitly requested, the
+    # feed replaces discovery (you piped URLs in -- don't also go crawl); pass
+    # --sources alongside a feed to run both.
+    has_feed = stdin or targets_file is not None
+    if has_feed and sources_csv is None:
+        enabled: list[str] = []
+    else:
+        enabled = _select_sources(sources_csv, passive_only=passive_only)
     trusted_base = Origin("https", host)
 
     async with AsyncExitStack() as stack:
@@ -486,6 +500,10 @@ async def _run_hunt(
                 sources.append(SitemapSource(scoped, max_urls=max_urls, start_url=start))
             elif key == "js":
                 sources.append(JsMineSource(scoped, start_url=start))
+        if stdin:
+            sources.append(StdinSource())
+        if targets_file is not None:
+            sources.append(TargetsFileSource(targets_file))
 
         con = Console()
 
@@ -577,6 +595,14 @@ def hunt(
         int,
         typer.Option("--queue-size", help="Bounded queue size between stages (backpressure)."),
     ] = 64,
+    stdin: Annotated[
+        bool,
+        typer.Option("--stdin", help="Read URLs from stdin (e.g. gau target.com | ...)."),
+    ] = False,
+    targets_file: Annotated[
+        Path | None,
+        typer.Option("--targets-file", help="Read URLs from a file, one per line."),
+    ] = None,
     out: Annotated[
         Path, typer.Option("--out", help="Output report directory.")
     ] = Path("redirectible-report"),
@@ -589,6 +615,11 @@ def hunt(
     Batch by default; ``--stream`` runs every stage at once through bounded
     queues, so findings stream out live while discovery is still going. Both
     find the same confirmed findings.
+
+    ``--stdin`` / ``--targets-file`` feed in URLs you already gathered (gau,
+    waybackurls, katana, a saved list) instead of discovering them; the scope
+    gate still drops any off-scope line. Given either, discovery is off unless
+    you also pass ``--sources``.
     """
     _authorized_flag.set(authorized)
     asyncio.run(
@@ -608,6 +639,8 @@ def hunt(
             stream=stream,
             workers=workers,
             queue_size=queue_size,
+            stdin=stdin,
+            targets_file=targets_file,
         )
     )
     typer.echo(f"\nReport written to {out}/")
