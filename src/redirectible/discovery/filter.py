@@ -105,6 +105,57 @@ def _template(parts: SplitResult) -> str:
     return f"{parts.scheme}://{parts.netloc}{path}?{query}"
 
 
+def url_template(url: str) -> str:
+    """Public: the value-blind, id-collapsed signature of *url* (the dedup key).
+
+    Two URLs that differ only in parameter *values* or in numeric/UUID/hex path
+    segments share one template, so this is what collapses near-duplicates.
+    """
+    return _template(urlsplit(url))
+
+
+def candidate_key(url: str, param: str) -> tuple[str, str]:
+    """The dedup identity of one ``(url, param)`` candidate: ``(template, param)``.
+
+    The streaming pipeline keys its live dedup on exactly this, so a candidate is
+    scanned once whether it reaches the filter from one source or several.
+    """
+    return (url_template(url), param.lower())
+
+
+def qualifying_params(url: str) -> list[tuple[str, CandidatePriority]]:
+    """The redirect-candidate params of one URL, each with its priority.
+
+    One place decides what qualifies and how it ranks, so the batch filter and
+    the streaming filter never drift: a param qualifies when its name is in the
+    redirect wordlist or its value already looks like a URL/path, and auth/SSO
+    params or endpoints outrank a plain url-shaped value, which outranks a bare
+    wordlist hit.
+    """
+    parts = urlsplit(url)
+    auth_path = _is_auth_path(parts.path)
+    out: list[tuple[str, CandidatePriority]] = []
+    for name, value in parse_qsl(parts.query, keep_blank_values=True):
+        lower = name.lower()
+        in_wordlist = lower in _WORDLIST
+        url_shaped = value_looks_redirecty(value)
+        if not (in_wordlist or url_shaped):
+            continue
+        if lower in AUTH_PARAMS or auth_path:
+            priority = CandidatePriority.AUTH
+        elif url_shaped:
+            priority = CandidatePriority.URL_SHAPED
+        else:
+            priority = CandidatePriority.WORDLIST
+        out.append((name, priority))
+    return out
+
+
+def rank_candidates(candidates: Iterable[Candidate]) -> list[Candidate]:
+    """Order candidates auth/SSO first, then by URL and param (stable, batch=stream)."""
+    return sorted(candidates, key=lambda c: (-int(c.priority), c.url, c.param))
+
+
 def select_candidates_with_stats(urls: Iterable[str]) -> tuple[list[Candidate], int]:
     """Like :func:`select_candidates`, but also report the pre-dedup pair count.
 
@@ -114,29 +165,12 @@ def select_candidates_with_stats(urls: Iterable[str]) -> tuple[list[Candidate], 
     chosen: dict[tuple[str, str], Candidate] = {}
     qualifying = 0
     for url in urls:
-        parts = urlsplit(url)
-        auth_path = _is_auth_path(parts.path)
-        for name, value in parse_qsl(parts.query, keep_blank_values=True):
-            lower = name.lower()
-            in_wordlist = lower in _WORDLIST
-            url_shaped = value_looks_redirecty(value)
-            if not (in_wordlist or url_shaped):
-                continue
+        for name, priority in qualifying_params(url):
             qualifying += 1
-            if lower in AUTH_PARAMS or auth_path:
-                priority = CandidatePriority.AUTH
-            elif url_shaped:
-                priority = CandidatePriority.URL_SHAPED
-            else:
-                priority = CandidatePriority.WORDLIST
-            key = (_template(parts), lower)
+            key = candidate_key(url, name)
             if key not in chosen:
                 chosen[key] = Candidate(url=url, param=name, priority=priority)
-    ordered = sorted(
-        chosen.values(),
-        key=lambda c: (-int(c.priority), c.url, c.param),
-    )
-    return ordered, qualifying
+    return rank_candidates(chosen.values()), qualifying
 
 
 def select_candidates(urls: Iterable[str]) -> list[Candidate]:

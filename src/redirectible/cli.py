@@ -23,11 +23,17 @@ from typing import TYPE_CHECKING, Annotated
 import typer
 
 if TYPE_CHECKING:
-    import httpx
+    from collections.abc import Callable
 
+    import httpx
+    from rich.console import Console
+
+    from .differential.origin import Origin
+    from .discovery.url_source import UrlSource
     from .engine.finding import Finding
     from .engine.hunt import HuntResult
     from .engine.probe import Fetcher
+    from .engine.scanner import Scanner
     from .engine.scope import Scope, ScopedFetcher
 
 app = typer.Typer(
@@ -114,6 +120,91 @@ def _scoped(
         raw, ProbeConfig(concurrency=concurrency, per_host_interval=interval)
     )
     return ScopedFetcher(sched, scope)
+
+
+def _scoped_shared_limit(
+    raw: Fetcher, scope: Scope, *, rate: float, concurrency: int
+) -> ScopedFetcher:
+    """A scope-locked fetcher whose rate is one shared per-host token bucket.
+
+    For the streaming pipeline, where discovery and scanning run at once and must
+    share one budget per host: the scheduler keeps retry and a concurrency cap
+    but its own per-host interval is switched off, and a single
+    :class:`HostRateLimiter` (wrapped once here) governs every fetch instead.
+    """
+    from .engine.concurrency import HostRateLimiter, RateLimitedFetcher
+    from .engine.probe import ProbeConfig, ProbeScheduler
+    from .engine.scope import ScopedFetcher
+
+    sched = ProbeScheduler(
+        raw, ProbeConfig(concurrency=concurrency, per_host_interval=0.0)
+    )
+    limiter = HostRateLimiter(rate, burst=max(rate, 1.0))
+    return ScopedFetcher(RateLimitedFetcher(sched, limiter), scope)
+
+
+async def _run_hunt_stream(
+    *,
+    scope: Scope,
+    sources: list[UrlSource],
+    scanner: Scanner,
+    trusted_base: Origin,
+    scoped: ScopedFetcher,
+    max_candidates: int,
+    workers: int,
+    queue_size: int,
+    out: Path,
+    progress: Callable[[str], None],
+    console: Console,
+) -> HuntResult:
+    """Drive the streaming pipeline with a live reporter and SIGINT drain.
+
+    Findings print as they land, and each confirmed one's evidence bundle is
+    written the instant it confirms, so a Ctrl-C leaves valid partial results.
+    """
+    import signal
+
+    from .engine.pipeline import run_hunt_stream
+    from .report import write_finding_bundle
+
+    shutdown = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    installed = False
+    try:
+        loop.add_signal_handler(signal.SIGINT, shutdown.set)
+        installed = True
+    except (NotImplementedError, RuntimeError):
+        # No Unix signal support (e.g. Windows, or not the main thread).
+        installed = False
+
+    findings_root = out / "findings"
+
+    def on_finding(f: Finding) -> None:
+        mark = "confirmed" if f.confirmed else f"tier {f.confidence_tier.name}"
+        console.print(
+            f"[bold]+[/bold] {f.severity.label} {f.target} "
+            f"({f.param or '-'}) — {mark}"
+        )
+        if f.confirmed:
+            write_finding_bundle(f, findings_root)
+
+    try:
+        return await run_hunt_stream(
+            scope=scope,
+            sources=sources,
+            scanner=scanner,
+            trusted_base=trusted_base,
+            scoped=scoped,
+            workers=workers,
+            queue_size=queue_size,
+            max_candidates=max_candidates,
+            progress=progress,
+            on_finding=on_finding,
+            shutdown=shutdown,
+        )
+    finally:
+        if installed:
+            loop.remove_signal_handler(signal.SIGINT)
 
 
 def _ensure_authorized(authorized: bool, target_host: str) -> None:
@@ -334,13 +425,15 @@ async def _run_hunt(
     scope_file: Path | None,
     max_candidates: int,
     out: Path,
+    stream: bool,
+    workers: int,
+    queue_size: int,
 ) -> HuntResult:
     from rich.console import Console
 
     from .differential.origin import Origin
     from .discovery.active import CrawlSource, JsMineSource, SitemapSource
     from .discovery.passive import PASSIVE_SOURCES
-    from .discovery.url_source import UrlSource
     from .engine.hunt import run_hunt
     from .engine.scanner import Scanner
     from .engine.scope import Scope, ScopeViolation, target_host
@@ -366,7 +459,11 @@ async def _run_hunt(
 
     async with AsyncExitStack() as stack:
         raw = await build_target_fetcher(start, stack)
-        scoped = _scoped(raw, scope, rate=rate, concurrency=concurrency)
+        scoped = (
+            _scoped_shared_limit(raw, scope, rate=rate, concurrency=concurrency)
+            if stream
+            else _scoped(raw, scope, rate=rate, concurrency=concurrency)
+        )
         canary_fetcher, canary_host, canary_base = await build_canary(canary, stack)
         scanner = Scanner(
             lab_fetcher=scoped,
@@ -396,15 +493,30 @@ async def _run_hunt(
             con.print(f"[dim]·[/dim] {message}")
 
         try:
-            result = await run_hunt(
-                scope=scope,
-                sources=sources,
-                scanner=scanner,
-                trusted_base=trusted_base,
-                scoped=scoped,
-                max_candidates=max_candidates,
-                progress=progress,
-            )
+            if stream:
+                result = await _run_hunt_stream(
+                    scope=scope,
+                    sources=sources,
+                    scanner=scanner,
+                    trusted_base=trusted_base,
+                    scoped=scoped,
+                    max_candidates=max_candidates,
+                    workers=workers,
+                    queue_size=queue_size,
+                    out=out,
+                    progress=progress,
+                    console=con,
+                )
+            else:
+                result = await run_hunt(
+                    scope=scope,
+                    sources=sources,
+                    scanner=scanner,
+                    trusted_base=trusted_base,
+                    scoped=scoped,
+                    max_candidates=max_candidates,
+                    progress=progress,
+                )
         except ScopeViolation as exc:  # a discovery/scan step tried to leave scope
             typer.echo(f"Refused mid-hunt: {exc}")
             raise typer.Exit(2) from exc
@@ -451,6 +563,20 @@ def hunt(
     max_candidates: Annotated[
         int, typer.Option("--max-candidates", help="Cap candidates handed to the scanner.")
     ] = 200,
+    stream: Annotated[
+        bool,
+        typer.Option(
+            "--stream",
+            help="Stream discovery->filter->scan concurrently (findings appear live).",
+        ),
+    ] = False,
+    workers: Annotated[
+        int, typer.Option("--workers", help="Scanner pool size (streaming mode).")
+    ] = 4,
+    queue_size: Annotated[
+        int,
+        typer.Option("--queue-size", help="Bounded queue size between stages (backpressure)."),
+    ] = 64,
     out: Annotated[
         Path, typer.Option("--out", help="Output report directory.")
     ] = Path("redirectible-report"),
@@ -458,7 +584,12 @@ def hunt(
         bool, typer.Option("--authorized", help="Acknowledge authorized use (skips the prompt).")
     ] = False,
 ) -> None:
-    """Discover a host's URLs, filter to redirect candidates, and scan them."""
+    """Discover a host's URLs, filter to redirect candidates, and scan them.
+
+    Batch by default; ``--stream`` runs every stage at once through bounded
+    queues, so findings stream out live while discovery is still going. Both
+    find the same confirmed findings.
+    """
     _authorized_flag.set(authorized)
     asyncio.run(
         _run_hunt(
@@ -474,6 +605,9 @@ def hunt(
             scope_file=scope,
             max_candidates=max_candidates,
             out=out,
+            stream=stream,
+            workers=workers,
+            queue_size=queue_size,
         )
     )
     typer.echo(f"\nReport written to {out}/")

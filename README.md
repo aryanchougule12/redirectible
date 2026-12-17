@@ -194,6 +194,7 @@ cat report/findings/*/poc.md
 | Command | What it does |
 | --- | --- |
 | `redirectible hunt <domain>` | Discover a host's URLs (passive + active), filter to redirect candidates, scan them. |
+| `redirectible hunt <domain> --stream` | Same, but discovery → filter → scan run concurrently with findings streaming out live. |
 | `redirectible scan <url>` | Discover params, probe, climb the ladder, write a report. |
 | `redirectible verify <url> --param P --payload X` | Run one payload and print its tier. |
 | `redirectible canary serve [--port]` | Run the out-of-band canary sink. |
@@ -237,7 +238,7 @@ redirectible hunt example.com --sources crawl,sitemap,js --authorized
 Key `hunt` options: `--include-subdomains`, `--passive-only`,
 `--sources`, `--depth`, `--max-urls`, `--rate`, `--concurrency`,
 `--canary local|URL`, `--scope FILE`, `--max-candidates`, `--authorized`,
-`--out`.
+`--out`, and (streaming) `--stream`, `--workers`, `--queue-size`.
 
 > **Passive sources need network the build sandbox lacks.** Wayback, Common
 > Crawl, urlscan and OTX live on hosts outside the CI allowlist, so they are
@@ -246,6 +247,33 @@ Key `hunt` options: `--include-subdomains`, `--passive-only`,
 > scan → confirmed findings) is demonstrated **entirely offline against the
 > local lab** (`tests/test_hunt_e2e.py`). Point `hunt` at a real in-scope host
 > to use the passive sources for real.
+
+### Streaming (`--stream`)
+
+By default the hunt is a batch pass: discover everything, then filter, then
+scan. `--stream` runs every stage at once, joined by bounded queues, so the
+moment a source yields its first URL it flows down the pipe and gets tested
+while discovery is still going — findings print as they land.
+
+- **Same findings as batch.** Streaming is a performance change, not a behaviour
+  change: it finds the exact same confirmed-finding set as the batch hunt (the
+  scope gate and candidate dedup are the same code), proven by a set-equality
+  test on the lab (`tests/test_pipeline.py`).
+- **One shared budget.** A single per-host token bucket (`--rate`) governs the
+  crawler *and* the scanner together, so discovery and testing never gang up on
+  a host — one limiter, not two.
+- **Backpressure.** Every inter-stage queue is bounded (`--queue-size`); a slow
+  scanner makes the filter, then the scope worker, then discovery block, so
+  discovery can never outrun testing and balloon memory.
+- **Live dedup.** A URL found by two sources (or two URLs differing only in
+  values/ids) is tested once, via one shared template-normalised seen-set.
+- **Graceful shutdown.** Ctrl-C stops discovery and drains what is already in
+  flight; each confirmed finding's evidence bundle is written the instant it
+  confirms, so partial results are always valid.
+
+```bash
+redirectible hunt example.com --stream --workers 8 --rate 10 --authorized
+```
 
 ## Honest limitations
 
@@ -263,11 +291,18 @@ Key `hunt` options: `--include-subdomains`, `--passive-only`,
   sandbox lacks, so they're fixture-tested (see the hunt-mode note above).
 - The JS miner and the crawler's link extraction are **regex over HTML/JS**,
   not a real DOM; a script that builds URLs dynamically can hide them.
+- In `--stream`, `--max-candidates` is a **best-effort cap** reached as
+  candidates arrive (highest-priority first, via the priority queue), not the
+  global top-N the batch hunt selects after sorting; when the cap doesn't
+  truncate, streaming and batch scan the identical candidate set.
 
 ## Roadmap
 
-- **Streaming pipeline** — scan URLs from stdin / a live hunt at scale with
-  backpressure (hunt mode today is a batch pass).
+- **Streaming pipeline** — shipped: `hunt --stream` runs discovery, filtering
+  and scanning concurrently with one shared rate limit and real backpressure
+  (see [Streaming](#streaming---stream)).
+- **URLs from stdin** — feed the same streaming pipeline an external URL list
+  (the stages are already decoupled from the discovery sources).
 
 ## Documentation
 

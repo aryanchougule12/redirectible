@@ -336,3 +336,48 @@ scope_dropped=3, only the in-scope URL scanned, fetcher only touched
 trusted.com. **Synthetic dedup:** 151 URLs → 3 candidates (98%). Bench
 UNCHANGED (14/16=88%, FP0, 706). Gate: ruff clean · mypy --strict 68 files ·
 245 pytest · bench exit 0.
+
+## Step 8 — Streaming hunt pipeline
+
+Batch hunt (`run_hunt`) runs stages to completion in sequence; `--stream`
+(`run_hunt_stream`, engine/pipeline.py) runs them concurrently through bounded
+queues so a URL is tested the moment a source yields it.
+
+- **Shared primitives (engine/concurrency.py):** `HostRateLimiter` — one
+  per-host token bucket (rate + burst, async `acquire`, per-host lock around the
+  sleep so concurrent callers share the budget). `RateLimitedFetcher` wraps any
+  `Fetcher` so discovery + scan share ONE limiter (ProbeScheduler's own
+  per-host interval is set to 0 in the stream path — unified, not doubled).
+  `SeenSet` — one live dedup set, namespaced keys (`("url", …)` exact at the
+  scope stage, `("cand", template, param)` at the filter stage); single event
+  loop → plain set, no lock.
+- **filter.py refactor (behaviour-preserving):** extracted public `url_template`,
+  `candidate_key`, `qualifying_params`, `rank_candidates`; `select_candidates_
+  with_stats` now calls them, so batch and stream share one definition of what
+  qualifies / how it dedups / how it ranks (the equivalence guarantee).
+- **Pipeline (engine/pipeline.py):** stages = producers → scope+dedup →
+  filter+rank (asyncio.PriorityQueue so auth/SSO tested first mid-stream) →
+  scanner pool (`ParamScanner` protocol = just `scan_param`) → reporter
+  (callback + accumulate). Completion by sentinel propagation: producers finish
+  → 1 sentinel on raw_q → forwarded on cand_q → filter emits N sentinels on
+  scan_q (one per worker, priority `1<<30` so sorted last) → each worker exits →
+  1 sentinel on findings_q. No busy-wait. Backpressure via bounded queues.
+  Central `scope.allows` re-applied per URL (same hard invariant as batch).
+- **CLI:** `hunt --stream --workers N --queue-size Q`; live reporter prints each
+  finding as it lands and writes its bundle incrementally; SIGINT →
+  `shutdown` event → producers stop, in-flight drains, partial report valid.
+
+**The invariant:** stream finds the exact same confirmed-finding set as batch.
+`tests/test_pipeline.py` compares on vulnerability identity (template(target),
+param, surface, severity, tier, dangerous) — payload carries a random nonce so
+it can't be compared, and order is non-deterministic so it's a set. On the lab:
+batch and stream both 15 discovered → 9 candidates → 8 confirmed, identical set
+(exact targets identical too, since the lab's collapses are same-URL-from-two-
+sources). Backpressure test (queue_size=1, slow scanner): peak production ran
+≤12 ahead of scanning for n=40 (unbounded would be ~40). Shared-limiter test:
+crawl+scan fetches obey burst + rate·t. Shared-dedup test: one scan_param call
+for a URL from two sources. Shutdown test: endless source + mid-run
+`shutdown.set()` → clean valid partial result.
+
+Gate: ruff clean · mypy --strict 72 files · 259 pytest · bench UNCHANGED
+(14/16=88%, FP0, 706 requests, exit 0).
