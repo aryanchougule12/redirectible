@@ -44,16 +44,16 @@ def test_crossing_bypass(candidate: str, host: str, must_fool: set[str]) -> None
     assert result.disagreement_score >= 1
 
 
-def test_scheme_relative_crosses_but_validators_all_catch_it() -> None:
-    # //evil.com is cross-site, yet every modelled validator correctly blocks
-    # protocol-relative URLs. A score of 0 is the control proving the engine
-    # does not claim a bypass the validators would have stopped.
+def test_scheme_relative_is_a_scored_bypass() -> None:
+    # //evil.com is cross-site and fools exactly the "://"-check denylist:
+    # a protocol-relative URL carries no "://", so a naive absolute-URL guard
+    # lets it through. The allowlists and the "//" denylist still reject it.
     result = evaluate("//evil.com", TRUSTED)
     assert result.browser_origin is not None
     assert result.browser_origin.host == "evil.com"
     assert result.crosses_site is True
-    assert result.fooled_validators == []
-    assert result.disagreement_score == 0
+    assert result.fooled_validators == ["denylist_scheme_separator"]
+    assert result.disagreement_score == 1
 
 
 def test_trusted_dot_evil_does_not_fool_netloc_endswith() -> None:

@@ -38,8 +38,17 @@ class Validator:
     fn: ValidatorFn
 
     def allows(self, candidate: str, trusted_host: str, trusted_scheme: str) -> bool:
-        """Whether this idiom would permit *candidate* as a safe redirect."""
-        return self.fn(candidate, trusted_host, trusted_scheme)
+        """Whether this idiom would permit *candidate* as a safe redirect.
+
+        Hostile input can make stdlib parsers (e.g. ``urlparse`` on a malformed
+        bracketed IPv6 authority) raise. A validator that errors would not emit
+        a redirect, so an exception is modelled as "does not allow" — and the
+        tool never crashes on attacker-controlled input.
+        """
+        try:
+            return self.fn(candidate, trusted_host, trusted_scheme)
+        except Exception:
+            return False
 
 
 # --- allowlist idioms -------------------------------------------------------
@@ -94,7 +103,17 @@ def _denylist_scheme_and_slashes(url: str, host: str, scheme: str) -> bool:
     return hostname is not None and hostname.endswith(host)
 
 
-#: The validator panel. ~9 idioms, each mapping to real shipped code.
+def _denylist_scheme_separator(url: str, host: str, scheme: str) -> bool:
+    # Blocks anything that looks absolute by containing "://". Protocol-relative
+    # ("//evil"), single-slash ("https:/evil"), backslash and dangerous-scheme
+    # forms carry no "://" and slip straight past.
+    return "://" not in url
+
+
+#: The validator panel: real shipped redirect-guard idioms, each mapping to
+#: code seen in the wild. The brief's original table has 9; a 10th,
+#: ``denylist_scheme_separator`` ('://' check), is added so protocol-relative
+#: URLs are a scored bypass rather than an unscored control.
 PANEL: tuple[Validator, ...] = (
     Validator(
         "startswith_scheme_host",
@@ -149,5 +168,11 @@ PANEL: tuple[Validator, ...] = (
         "denylist",
         "block absolute/scheme-relative unless hostname endswith trusted",
         _denylist_scheme_and_slashes,
+    ),
+    Validator(
+        "denylist_scheme_separator",
+        "denylist",
+        'if "://" in url: block()',
+        _denylist_scheme_separator,
     ),
 )

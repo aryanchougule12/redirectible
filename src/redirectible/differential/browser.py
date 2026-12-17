@@ -25,6 +25,7 @@ The transforms:
 from __future__ import annotations
 
 import re
+from urllib.parse import unquote
 
 from .origin import DEFAULT_PORTS, Origin
 
@@ -39,6 +40,11 @@ _C0_AND_SPACE = "".join(chr(c) for c in range(0x21))
 
 #: Characters that terminate the authority component.
 _AUTHORITY_END = ("/", "?", "#")
+
+#: WHATWG forbidden host code points (minus C0 controls, checked by ordinal).
+#: A host containing any of these fails to parse, so the browser never
+#: navigates -- that is the whole point of host validation here.
+_FORBIDDEN_HOST_CHARS = frozenset(" #/:<>?@[\\]^|")
 
 
 def _preprocess(raw: str) -> str:
@@ -83,12 +89,40 @@ def _split_host_port(authority: str) -> tuple[str, int | None]:
     return authority, None
 
 
-def _parse_special_rest(scheme: str, rest: str) -> Origin:
-    """Parse the part after ``scheme:`` for a special scheme."""
+def _host_is_navigable(host: str) -> bool:
+    """Whether a browser would accept *host* and actually navigate.
+
+    WHATWG host parsing percent-decodes the host, then fails if it contains a
+    forbidden host code point (NUL, tab/LF/CR, space, ``#/:<>?@[\\]^|``) or any
+    other C0 control. A host that fails to parse means the whole URL is invalid
+    and the browser navigates nowhere, so a payload that smuggles an encoded
+    control or delimiter *into the host* (e.g. ``trusted.com%00.evil``) is not a
+    real redirect and must not count as crossing. Bracketed IPv6 literals use a
+    different grammar and are exempt; an empty host is not navigable.
+    """
+    if host == "":
+        return False
+    if host.startswith("[") and host.endswith("]"):
+        return True
+    decoded = unquote(host)
+    return not any(ch in _FORBIDDEN_HOST_CHARS or ord(ch) < 0x20 for ch in decoded)
+
+
+def _special_host_port(rest: str) -> tuple[str, int | None]:
+    """Fold backslashes, drop leading slashes, and split the authority."""
     rest = rest.replace("\\", "/")
     rest = rest.lstrip("/")
-    authority = _authority_of(rest)
-    host, port = _split_host_port(authority)
+    return _split_host_port(_authority_of(rest))
+
+
+def _parse_special_rest(scheme: str, rest: str) -> Origin | None:
+    """Parse the part after ``scheme:`` for a special scheme.
+
+    Returns ``None`` when the resulting host is one a browser would reject.
+    """
+    host, port = _special_host_port(rest)
+    if not _host_is_navigable(host):
+        return None
     return Origin(scheme, host, port)
 
 
@@ -103,7 +137,10 @@ def _parse_base(base: str) -> Origin:
     scheme = match.group(1).lower()
     rest = cleaned[match.end() :]
     if scheme in SPECIAL_SCHEMES:
-        return _parse_special_rest(scheme, rest)
+        # The base is controlled input and must always resolve, so it does not
+        # go through host validation (which is for hostile candidates).
+        host, port = _special_host_port(rest)
+        return Origin(scheme, host or None, port)
     return Origin(scheme, None)
 
 
@@ -134,6 +171,8 @@ def resolve_origin(raw: str, base: str) -> Origin | None:
         # Scheme-relative: inherit the base scheme, parse a fresh authority.
         authority = _authority_of(candidate.lstrip("/"))
         host, port = _split_host_port(authority)
+        if not _host_is_navigable(host):
+            return None
         return Origin(base_origin.scheme, host, port)
 
     # Single slash or any other relative value: stays on the base origin.

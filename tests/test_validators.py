@@ -15,10 +15,10 @@ HOST = "trusted.com"
 SCHEME = "https"
 
 
-def test_panel_is_nine_unique_named_validators() -> None:
+def test_panel_is_ten_unique_named_validators() -> None:
     names = [v.name for v in PANEL]
     assert len(names) == len(set(names))
-    assert len(PANEL) == 9
+    assert len(PANEL) == 10
 
 
 def test_every_validator_has_emulated_code() -> None:
@@ -77,3 +77,12 @@ def test_denylist_scheme_and_slashes() -> None:
     assert V["denylist_scheme_and_slashes"].allows("https://evil.com", HOST, SCHEME) is False
     # No leading "//" and hostless: not blocked, and no crash on None hostname.
     assert V["denylist_scheme_and_slashes"].allows("javascript:alert(1)", HOST, SCHEME) is True
+
+
+def test_denylist_scheme_separator() -> None:
+    v = V["denylist_scheme_separator"]
+    # Protocol-relative and single-slash carry no "://" and slip past.
+    assert v.allows("//evil.com", HOST, SCHEME) is True
+    assert v.allows("https:/evil.com", HOST, SCHEME) is True
+    # A fully-absolute off-site URL contains "://" and is blocked.
+    assert v.allows("https://evil.com", HOST, SCHEME) is False
