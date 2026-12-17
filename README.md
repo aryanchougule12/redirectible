@@ -1,6 +1,6 @@
 # redirectible
 
-[![CI](https://github.com/aryan12/redirectible/actions/workflows/ci.yml/badge.svg)](https://github.com/aryan12/redirectible/actions/workflows/ci.yml)
+[![CI](https://github.com/aryanchougule12/redirectible/actions/workflows/ci.yml/badge.svg)](https://github.com/aryanchougule12/redirectible/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
@@ -10,12 +10,17 @@
 each one with an independent out-of-band signal — so what it reports has zero
 false positives by construction, not by luck.
 
+> ⚠️ **Authorized use only.** This is an active scanner that sends live
+> requests. Use it only against systems you own or are explicitly authorized to
+> test. A scope lock, rate limits, and an authorization acknowledgement enforce
+> this — see [Safety & authorization](#safety--authorization).
+
 ## The thesis: an open redirect is a parser disagreement
 
 An open redirect exists because **two URL parsers disagree**: the parser an
 application uses to *validate* a destination, and the parser the *browser* uses
 to *navigate* to it. If you can craft a value that the validator reads as
-"same-site" but the browser reads as "go to evil.com", you have a bypass.
+"same-site" but the browser reads as "go to evil.example", you have a bypass.
 
 ```
 next = https://trusted.com@evil.example/
@@ -46,6 +51,32 @@ by definition, the ones most likely to bypass a real check.
 4. **Evidence bundles** — each confirmed finding becomes a submittable directory:
    a written PoC, the raw request/response, the full redirect chain, the
    out-of-band canary proof, and a repro script.
+
+## Safety & authorization
+
+This is an active scanner that sends live requests. It is built to be used
+**only** against systems you own or are explicitly authorized to test (an
+in-scope BBP/VDP target, a lab, your own app). Three controls enforce that:
+
+- **Scope lock.** Every outbound request passes a scope gate. With `--scope FILE`
+  you list allowed hosts (`example.com` matches exactly; `*.example.com` matches
+  the apex and subdomains). With no file, scope is **derived from the target and
+  locked to that one host**. An off-scope host is **refused before the request is
+  sent** and recorded — the scanner cannot wander.
+- **Rate limiting.** `--rate` caps requests per second per host; `--concurrency`
+  bounds in-flight requests. Be a polite guest.
+- **Authorization acknowledgement.** The first active scan on a machine must
+  acknowledge authorized use (`--authorized`, or an interactive confirm),
+  recorded once so it is asked once.
+
+```
+$ redirectible scan https://not-in-scope.example/ --scope scope.txt --authorized
+Refused: target host 'not-in-scope.example' is out of scope (good.com). No request sent.
+```
+
+Every host in this README (`trusted.com`, `evil.example`, `127.0.0.1`,
+`localhost`) is a **lab-only placeholder** — the bundled lab and canary run
+locally and no real site is ever contacted. See [`SECURITY.md`](SECURITY.md).
 
 ## Architecture
 
@@ -173,28 +204,6 @@ Key `scan` options: `--param/-p` (repeatable; default = discovery),
 `--scope FILE`, `--rate` (req/s per host), `--concurrency`, `--canary local|URL`,
 `--browser/--no-browser`, `--trusted-base ORIGIN`, `--include-unscored`,
 `--max-candidates`, `--authorized`, `--out`.
-
-## Safety & authorization
-
-This is an active scanner that sends live requests. It is built to be used
-**only** against systems you own or are explicitly authorized to test (an
-in-scope BBP/VDP target, a lab, your own app). Three controls enforce that:
-
-- **Scope lock.** Every outbound request passes a scope gate. With `--scope FILE`
-  you list allowed hosts (`example.com` matches exactly; `*.example.com` matches
-  the apex and subdomains). With no file, scope is **derived from the target and
-  locked to that one host**. An off-scope host is **refused before the request is
-  sent** and recorded — the scanner cannot wander.
-- **Rate limiting.** `--rate` caps requests per second per host; `--concurrency`
-  bounds in-flight requests. Be a polite guest.
-- **Authorization acknowledgement.** The first active scan on a machine must
-  acknowledge authorized use (`--authorized`, or an interactive confirm),
-  recorded once so it is asked once.
-
-```
-$ redirectible scan https://not-in-scope.example/ --scope scope.txt --authorized
-Refused: target host 'not-in-scope.example' is out of scope (good.com). No request sent.
-```
 
 ## Honest limitations
 
