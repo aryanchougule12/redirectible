@@ -29,7 +29,12 @@ class RecordingFetcher:
         self.calls: list[str] = []
 
     async def fetch(
-        self, url: str, headers: Mapping[str, str] | None = None
+        self,
+        url: str,
+        headers: Mapping[str, str] | None = None,
+        *,
+        method: str = "GET",
+        body: bytes | None = None,
     ) -> ProbeResponse:
         self.calls.append(url)
         return ProbeResponse(status_code=200, headers={}, text="")

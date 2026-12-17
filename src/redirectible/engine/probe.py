@@ -38,10 +38,21 @@ class TransportProbeError(ProbeError):
 
 
 class Fetcher(Protocol):
-    """Fetch one URL without following redirects."""
+    """Fetch one URL without following redirects.
+
+    ``method`` and ``body`` default to a plain ``GET`` with no body, so every
+    existing caller is unchanged; non-query injections (POST form/JSON bodies,
+    HEAD) set them. ``body`` is the raw request body; the caller supplies a
+    matching ``Content-Type`` in ``headers``.
+    """
 
     async def fetch(
-        self, url: str, headers: Mapping[str, str] | None = None
+        self,
+        url: str,
+        headers: Mapping[str, str] | None = None,
+        *,
+        method: str = "GET",
+        body: bytes | None = None,
     ) -> ProbeResponse: ...
 
 
@@ -58,7 +69,12 @@ class AsgiFetcher:
     base_authority: str = "probe.local"
 
     async def fetch(
-        self, url: str, headers: Mapping[str, str] | None = None
+        self,
+        url: str,
+        headers: Mapping[str, str] | None = None,
+        *,
+        method: str = "GET",
+        body: bytes | None = None,
     ) -> ProbeResponse:
         parts = urlsplit(url)
         path = parts.path or "/"
@@ -71,7 +87,7 @@ class AsgiFetcher:
         scope: dict[str, object] = {
             "type": "http",
             "http_version": "1.1",
-            "method": "GET",
+            "method": method.upper(),
             "path": path,
             "raw_path": raw_path,
             "query_string": query,
@@ -83,10 +99,16 @@ class AsgiFetcher:
         }
         status = 0
         out_headers: list[tuple[bytes, bytes]] = []
-        body = bytearray()
+        response_body = bytearray()
+        request_body = body or b""
+        body_sent = False
 
         async def receive() -> dict[str, object]:
-            return {"type": "http.request", "body": b"", "more_body": False}
+            nonlocal body_sent
+            if not body_sent:
+                body_sent = True
+                return {"type": "http.request", "body": request_body, "more_body": False}
+            return {"type": "http.disconnect"}
 
         async def send(message: Mapping[str, object]) -> None:
             nonlocal status
@@ -94,14 +116,14 @@ class AsgiFetcher:
                 status = int(message["status"])  # type: ignore[call-overload]
                 out_headers.extend(message.get("headers", []))  # type: ignore[arg-type]
             elif message["type"] == "http.response.body":
-                body.extend(message.get("body", b""))  # type: ignore[arg-type]
+                response_body.extend(message.get("body", b""))  # type: ignore[arg-type]
 
         await self.app(scope, receive, send)  # type: ignore[operator]
         decoded = {k.decode("latin-1").lower(): v.decode("latin-1") for k, v in out_headers}
         return ProbeResponse(
             status_code=status,
             headers=decoded,
-            text=body.decode("utf-8", "replace"),
+            text=response_body.decode("utf-8", "replace"),
         )
 
 
@@ -112,10 +134,17 @@ class HttpxFetcher:
     client: httpx.AsyncClient
 
     async def fetch(
-        self, url: str, headers: Mapping[str, str] | None = None
+        self,
+        url: str,
+        headers: Mapping[str, str] | None = None,
+        *,
+        method: str = "GET",
+        body: bytes | None = None,
     ) -> ProbeResponse:
         try:
-            response = await self.client.get(url, headers=dict(headers or {}))
+            response = await self.client.request(
+                method.upper(), url, headers=dict(headers or {}), content=body
+            )
         except httpx.TransportError as exc:  # pragma: no cover - network path
             raise TransportProbeError(str(exc)) from exc
         return ProbeResponse(
@@ -170,7 +199,12 @@ class ProbeScheduler:
             self._host_next[host] = now + self.config.per_host_interval
 
     async def fetch(
-        self, url: str, headers: Mapping[str, str] | None = None
+        self,
+        url: str,
+        headers: Mapping[str, str] | None = None,
+        *,
+        method: str = "GET",
+        body: bytes | None = None,
     ) -> ProbeResponse:
         host = urlsplit(url).hostname or ""
         attempt = 0
@@ -178,7 +212,7 @@ class ProbeScheduler:
             while True:
                 await self._respect_rate(host)
                 try:
-                    return await self.fetcher.fetch(url, headers)
+                    return await self.fetcher.fetch(url, headers, method=method, body=body)
                 except TransportProbeError:
                     if attempt >= self.config.max_retries:
                         raise

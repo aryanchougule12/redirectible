@@ -17,11 +17,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
-from urllib.parse import urlencode, urljoin, urlsplit
+from urllib.parse import urljoin
 
 from ..detect import Surface, extract_targets
 from ..differential.browser import resolve_origin
 from ..differential.origin import Origin
+from .inject import QUERY, Injection, ProbeRequest
 from .probe import Fetcher
 
 #: Surfaces a browser acts on without running page script.
@@ -79,19 +80,20 @@ async def resolve_chain(
     payload: str | None = None,
     max_hops: int = 10,
     headers: dict[str, str] | None = None,
+    injection: Injection = QUERY,
 ) -> ChainResult:
     """Follow the redirect chain from *start_url* and return the final origin.
 
-    If *param* and *payload* are given they are appended to *start_url* as the
-    first hop's query (the injection point); otherwise *start_url* is fetched
-    as-is.
+    If *payload* is given it is placed into the first hop by *injection* (the
+    injection point); otherwise *start_url* is fetched as-is. Only the first hop
+    carries the injection -- subsequent, browser-automatic hops are plain GETs,
+    exactly as a browser would follow a ``Location``.
     """
-    first_url = start_url
-    if param is not None and payload is not None:
-        sep = "&" if urlsplit(start_url).query else "?"
-        # Payload is placed raw; the lab/query layer handles decoding exactly
-        # as a real app would (single decode by the server).
-        first_url = f"{start_url}{sep}{urlencode({param: payload})}"
+    if payload is not None:
+        first = injection.place(start_url, param, payload)
+    else:
+        first = ProbeRequest(url=start_url)
+    first_url = first.url
 
     result = ChainResult(start_url=first_url)
     start_origin = resolve_origin(first_url, first_url)
@@ -99,8 +101,14 @@ async def resolve_chain(
 
     current = first_url
     visited = {current}
-    for _ in range(max_hops):
-        response = await fetcher.fetch(current, headers)
+    for hop in range(max_hops):
+        if hop == 0:
+            merged = {**(headers or {}), **first.headers} or None
+            response = await fetcher.fetch(
+                current, merged, method=first.method, body=first.body
+            )
+        else:
+            response = await fetcher.fetch(current, headers)
         targets = extract_targets(response)
         if not targets:
             result.stop_reason = StopReason.NO_REDIRECT

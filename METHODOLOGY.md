@@ -72,6 +72,35 @@ Each primitive is parameterised by the trusted base and the attacker (canary)
 host, so the same grammar adapts to any target. L4-capable payloads additionally
 carry a unique one-time nonce in their path.
 
+### Injection surfaces (where a payload is placed)
+
+The *same* payloads are placed through several surfaces, not just the query
+string. A single `Injection` primitive (`src/redirectible/engine/inject.py`)
+describes a location, HTTP method and optional header; the default
+(`query`/`GET`/single occurrence) rebuilds the original `?param=payload` URL
+byte-for-byte, so query-only behaviour is unchanged. Beyond it the scanner
+auto-probes:
+
+- **path segment** — the payload as a fully-encoded trailing segment.
+- **POST form / JSON body** — `method=POST` with an `x-www-form-urlencoded`
+  or `application/json` body carrying the parameter.
+- **reflected headers** — `X-Forwarded-Host`, `Referer`, `X-Forwarded-For`,
+  reduced to a bare host (the `Host` header is deliberately excluded: injecting
+  it drives the framework's virtual-host / trailing-slash machinery, not the
+  app's redirect logic, so it would manufacture false positives).
+- **parameter behaviours** — HPP (a benign value first, the payload last, to
+  catch first-occurrence validators) and the bracketed `param[]` array key.
+
+A cheap L0 pre-gate (two guard-passing in-scope markers) skips a surface the
+target doesn't actually read, so inert surfaces cost no verification work. At
+most one finding is kept per `(entry, param)` — the strongest by severity, then
+tier, then disagreement score — so the extra surfaces can only *raise* a result,
+never add a second finding or change a query-only verdict. The surface that
+confirmed a finding is recorded on it (`injection`: `query`, `path`,
+`body_form:post`, `header:x-forwarded-host`, `query:hpp`, …). Header injection
+reflects a bare host that cannot carry a nonce, so it confirms by followed chain
+(L2) rather than out-of-band (L4).
+
 ## 3. The verification ladder (L0–L4)
 
 A candidate is climbed as far as the evidence allows. Only **L2 and above** is
@@ -130,10 +159,10 @@ must acknowledge authorized use.
 ## 6. How the benchmark is computed
 
 `redirectible bench` (code in `src/redirectible/benchmark.py`) reads the lab
-manifest as ground truth and runs the full engine against all 26 endpoints with
+manifest as ground truth and runs the full engine against all 34 endpoints with
 the local (in-process) canary and no browser. It then computes:
 
-- **Recall** = confirmed (L2+) vulnerable endpoints / total vulnerable (16).
+- **Recall** = confirmed (L2+) vulnerable endpoints / total vulnerable (21).
 - **False positives** = confirmed findings on any `/safe/` endpoint (must be 0).
   The harness also tracks findings of *any* tier on safe endpoints as a stricter
   tripwire, and fails loudly if either is non-zero.

@@ -176,7 +176,12 @@ class ScopedFetcher:
     log: list[ScopeEvent] = field(default_factory=list)
 
     async def fetch(
-        self, url: str, headers: Mapping[str, str] | None = None
+        self,
+        url: str,
+        headers: Mapping[str, str] | None = None,
+        *,
+        method: str = "GET",
+        body: bytes | None = None,
     ) -> ProbeResponse:
         host = _host_of(url)
         allowed = self.scope.allows_host(host)
@@ -185,7 +190,7 @@ class ScopedFetcher:
             raise ScopeViolation(
                 f"refused out-of-scope host {host!r} (scope: {self.scope.describe()})"
             )
-        return await self.inner.fetch(url, headers)
+        return await self.inner.fetch(url, headers, method=method, body=body)
 
     @property
     def refusals(self) -> list[ScopeEvent]:

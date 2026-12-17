@@ -20,11 +20,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from urllib.parse import urlencode, urlsplit
 
 from ..detect import extract_targets
 from ..differential.browser import resolve_origin
 from ..differential.origin import Origin
+from .inject import HEADER_BENIGN_SHAPES, QUERY, Injection
 from .probe import Fetcher
 from .verify import Tier, verify
 
@@ -67,17 +67,26 @@ class BaselineResult:
         return self.verdict in (BaselineVerdict.NO_SINK, BaselineVerdict.FIXED)
 
 
-def _build_url(entry: str, param: str | None, value: str) -> str:
-    if param is None:
-        return entry
-    sep = "&" if urlsplit(entry).query else "?"
-    return f"{entry}{sep}{urlencode({param: value})}"
+def _merge_headers(
+    base: dict[str, str] | None, extra: dict[str, str]
+) -> dict[str, str] | None:
+    if not base and not extra:
+        return None
+    return {**(base or {}), **extra}
 
 
 async def _primary_target(
-    fetcher: Fetcher, entry: str, param: str | None, value: str, headers: dict[str, str] | None
+    fetcher: Fetcher,
+    entry: str,
+    param: str | None,
+    value: str,
+    headers: dict[str, str] | None,
+    injection: Injection,
 ) -> str | None:
-    resp = await fetcher.fetch(_build_url(entry, param, value), headers)
+    req = injection.place(entry, param, value)
+    resp = await fetcher.fetch(
+        req.url, _merge_headers(headers, req.headers), method=req.method, body=req.body
+    )
     targets = extract_targets(resp)
     return targets[0].target if targets else None
 
@@ -87,6 +96,7 @@ async def baseline_control(
     entry: str,
     param: str | None,
     headers: dict[str, str] | None = None,
+    injection: Injection = QUERY,
 ) -> BaselineResult:
     """Classify whether the redirect is input-controlled, fixed, or absent.
 
@@ -95,12 +105,20 @@ async def baseline_control(
     (including one present, one absent). Any input-driven shape -> the param
     controls the destination. Shapes accepted but constant regardless of marker
     -> a fixed redirect. Nothing accepted -> no sink.
+
+    Header injections reflect a *host*, so they use host-varying benign shapes
+    (the URL shapes vary only the path, which a header sink discards).
     """
     marker_a, marker_b = _MARKERS
+    shapes = HEADER_BENIGN_SHAPES if injection.location == "header" else _BENIGN_SHAPES
     accepted_targets: list[str] = []
-    for shape in _BENIGN_SHAPES:
-        ta = await _primary_target(fetcher, entry, param, shape.format(m=marker_a), headers)
-        tb = await _primary_target(fetcher, entry, param, shape.format(m=marker_b), headers)
+    for shape in shapes:
+        ta = await _primary_target(
+            fetcher, entry, param, shape.format(m=marker_a), headers, injection
+        )
+        tb = await _primary_target(
+            fetcher, entry, param, shape.format(m=marker_b), headers, injection
+        )
         if ta is None and tb is None:
             continue  # shape rejected
         if ta != tb:
@@ -121,9 +139,10 @@ async def negative_control(
     param: str | None,
     canary_host: str,
     headers: dict[str, str] | None = None,
+    injection: Injection = QUERY,
 ) -> bool:
     """Return True if the detector *misfires*: a non-bypass reaches the canary."""
     result = await verify(
-        fetcher, entry, param, _NEGATIVE, canary_host, headers=headers
+        fetcher, entry, param, _NEGATIVE, canary_host, headers=headers, injection=injection
     )
     return result.reached[Tier.L1_HEADER] or result.reached[Tier.L2_CHAIN]

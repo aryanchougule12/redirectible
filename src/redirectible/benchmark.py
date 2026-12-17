@@ -9,7 +9,7 @@ verdicts and all counts are stable across runs (only the one-time nonce *values*
 vary, and those are never recorded) -- so a committed ``results.json`` and the
 README table can be regenerated and diffed.
 
-The lab is our own 26-endpoint corpus; that is stated plainly in the README.
+The lab is our own 34-endpoint corpus; that is stated plainly in the README.
 The value here is reproducibility, a transparent method, and the zero-false-
 positive guarantee, not a number measured against someone else's benchmark.
 """
@@ -48,10 +48,15 @@ class _CountingFetcher:
         self.count = 0
 
     async def fetch(
-        self, url: str, headers: Mapping[str, str] | None = None
+        self,
+        url: str,
+        headers: Mapping[str, str] | None = None,
+        *,
+        method: str = "GET",
+        body: bytes | None = None,
     ) -> ProbeResponse:
         self.count += 1
-        return await self.inner.fetch(url, headers)
+        return await self.inner.fetch(url, headers, method=method, body=body)
 
 
 @dataclass(frozen=True)

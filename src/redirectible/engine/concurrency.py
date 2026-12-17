@@ -94,10 +94,15 @@ class RateLimitedFetcher:
     limiter: HostRateLimiter
 
     async def fetch(
-        self, url: str, headers: Mapping[str, str] | None = None
+        self,
+        url: str,
+        headers: Mapping[str, str] | None = None,
+        *,
+        method: str = "GET",
+        body: bytes | None = None,
     ) -> ProbeResponse:
         await self.limiter.acquire(_host_of(url))
-        return await self.inner.fetch(url, headers)
+        return await self.inner.fetch(url, headers, method=method, body=body)
 
 
 @dataclass

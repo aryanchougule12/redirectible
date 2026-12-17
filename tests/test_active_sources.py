@@ -32,10 +32,15 @@ class _Recorder:
     seen: list[str] = field(default_factory=list)
 
     async def fetch(
-        self, url: str, headers: Mapping[str, str] | None = None
+        self,
+        url: str,
+        headers: Mapping[str, str] | None = None,
+        *,
+        method: str = "GET",
+        body: bytes | None = None,
     ) -> ProbeResponse:
         self.seen.append(url)
-        return await self.inner.fetch(url, headers)
+        return await self.inner.fetch(url, headers, method=method, body=body)
 
 
 def _lab_fetcher() -> _Recorder:

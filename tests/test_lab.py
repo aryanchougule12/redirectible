@@ -14,8 +14,9 @@ app emits. Raw ASGI sees the bytes a browser would.
 
 from __future__ import annotations
 
+import json
 import re
-from urllib.parse import parse_qsl, urlencode
+from urllib.parse import parse_qsl, quote, urlencode
 
 import pytest
 from starlette.types import ASGIApp, Message
@@ -35,6 +36,7 @@ from redirectible.lab.manifest import (
 
 BASE_URL = "https://trusted.com"
 BASE_ORIGIN = Origin("https", "trusted.com", None)
+_FORM_CT = "application/x-www-form-urlencoded"
 
 #: Hosts a safe endpoint is allowed to send a browser to: the trusted origin,
 #: its sibling, and the fixed partner the baseline control always uses. Never
@@ -47,15 +49,20 @@ async def asgi_get(
     path: str,
     params: dict[str, str] | None = None,
     headers: dict[str, str] | None = None,
+    *,
+    method: str = "GET",
+    body: bytes = b"",
+    raw_query: str | None = None,
 ) -> tuple[int, dict[str, str], str]:
-    """Issue a GET against an ASGI app and collect status, headers and body."""
+    """Issue a request against an ASGI app and collect status, headers and body."""
+    query = raw_query if raw_query is not None else urlencode(params or {})
     scope: dict[str, object] = {
         "type": "http",
         "http_version": "1.1",
-        "method": "GET",
+        "method": method,
         "path": path,
         "raw_path": path.encode(),
-        "query_string": urlencode(params or {}).encode(),
+        "query_string": query.encode(),
         "headers": [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()],
         "scheme": "http",
         "server": ("lab", 80),
@@ -64,22 +71,28 @@ async def asgi_get(
     }
     status = 0
     out_headers: list[tuple[bytes, bytes]] = []
-    body = b""
+    response_body = b""
+    request_body = body
+    sent = False
 
     async def receive() -> Message:
-        return {"type": "http.request", "body": b"", "more_body": False}
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": request_body, "more_body": False}
+        return {"type": "http.disconnect"}
 
     async def send(message: Message) -> None:
-        nonlocal status, out_headers, body
+        nonlocal status, out_headers, response_body
         if message["type"] == "http.response.start":
             status = message["status"]
             out_headers = message["headers"]
         elif message["type"] == "http.response.body":
-            body += message.get("body", b"")
+            response_body += message.get("body", b"")
 
     await app(scope, receive, send)
     decoded = {k.decode().lower(): v.decode() for k, v in out_headers}
-    return status, decoded, body.decode("utf-8", "replace")
+    return status, decoded, response_body.decode("utf-8", "replace")
 
 
 def _is_internal(location: str) -> bool:
@@ -149,6 +162,49 @@ def _headers_for(endpoint: LabEndpoint) -> dict[str, str]:
     return {}
 
 
+def _host_of(value: str) -> str:
+    v = value.strip()
+    parsed = resolve_origin(v if ("//" in v or ":" in v) else f"//{v}", BASE_URL)
+    return parsed.host if parsed and parsed.host else value
+
+
+async def fire(app: ASGIApp, endpoint: LabEndpoint, value: str) -> str | None:
+    """Reach *endpoint* with *value* the way its declared injection reaches it."""
+    extra = _headers_for(endpoint)
+    param = endpoint.param or "next"
+    if endpoint.inject == "path":
+        status, headers, body = await asgi_get(
+            app, f"{endpoint.path}/{quote(value, safe='')}", {}, extra
+        )
+        return _extract_target(status, headers, body)
+    if endpoint.inject == "body_form":
+        status, headers, body = await asgi_get(
+            app, endpoint.path, headers={**extra, "content-type": _FORM_CT},
+            method="POST", body=urlencode({param: value}).encode(),
+        )
+        return _extract_target(status, headers, body)
+    if endpoint.inject == "body_json":
+        status, headers, body = await asgi_get(
+            app, endpoint.path, headers={**extra, "content-type": "application/json"},
+            method="POST", body=json.dumps({param: value}).encode(),
+        )
+        return _extract_target(status, headers, body)
+    if endpoint.inject == "header":
+        status, headers, body = await asgi_get(
+            app, endpoint.path, {}, {**extra, "x-forwarded-host": _host_of(value)}
+        )
+        return _extract_target(status, headers, body)
+    if endpoint.inject == "query_hpp":
+        raw = f"{urlencode({param: 'https://trusted.com/'})}&{urlencode({param: value})}"
+        status, headers, body = await asgi_get(app, endpoint.path, headers=extra, raw_query=raw)
+        return _extract_target(status, headers, body)
+    if endpoint.inject == "query_array":
+        status, headers, body, _ = await follow(app, endpoint.path, {f"{param}[]": value}, extra)
+        return _extract_target(status, headers, body)
+    status, headers, body, _ = await follow(app, endpoint.path, {param: value}, extra)
+    return _extract_target(status, headers, body)
+
+
 # --- manifest / lab wiring --------------------------------------------------
 
 
@@ -168,7 +224,13 @@ def test_manifest_paths_are_unique_and_registered() -> None:
     app = create_app()
     registered = {route.path for route in app.routes}  # type: ignore[attr-defined]
     for endpoint in MANIFEST:
-        assert endpoint.path in registered
+        if endpoint.inject == "path":
+            # The path-injection route is registered with a {dest:path} suffix.
+            assert any(
+                r.startswith(f"{endpoint.path}/") for r in registered
+            ), f"{endpoint.path} (path injection) not registered"
+        else:
+            assert endpoint.path in registered
 
 
 # --- the ground-truth guarantee --------------------------------------------
@@ -177,11 +239,8 @@ def test_manifest_paths_are_unique_and_registered() -> None:
 @pytest.mark.parametrize("endpoint", vuln_endpoints(), ids=lambda e: e.path)
 async def test_vuln_endpoint_fires_offsite_with_its_bypass(endpoint: LabEndpoint) -> None:
     app = create_app()
-    assert endpoint.param is not None and endpoint.bypass is not None
-    status, headers, body, _ = await follow(
-        app, endpoint.path, {endpoint.param: endpoint.bypass}, _headers_for(endpoint)
-    )
-    target = _extract_target(status, headers, body)
+    assert endpoint.bypass is not None
+    target = await fire(app, endpoint, endpoint.bypass)
     assert target is not None, f"{endpoint.path} did not redirect for its bypass"
     assert _is_offsite(target), (
         f"{endpoint.path} bypass {endpoint.bypass!r} -> {target!r} not off-site"
@@ -191,11 +250,9 @@ async def test_vuln_endpoint_fires_offsite_with_its_bypass(endpoint: LabEndpoint
 @pytest.mark.parametrize("endpoint", vuln_endpoints(), ids=lambda e: e.path)
 async def test_vuln_endpoint_does_not_fire_offsite_for_benign(endpoint: LabEndpoint) -> None:
     app = create_app()
-    assert endpoint.param is not None
-    status, headers, body, _ = await follow(
-        app, endpoint.path, {endpoint.param: "https://trusted.com/account"}, _headers_for(endpoint)
-    )
-    target = _extract_target(status, headers, body)
+    # A benign same-site value on the endpoint's own injection surface.
+    benign = "trusted.com" if endpoint.inject == "header" else "https://trusted.com/account"
+    target = await fire(app, endpoint, benign)
     assert not _is_offsite(target), f"{endpoint.path} leaked off-site on a benign same-site input"
 
 
@@ -208,10 +265,8 @@ async def test_safe_endpoints_resist_the_full_ranked_queue() -> None:
     assert ranked, "expected a non-empty ranked queue"
     leaks: list[tuple[str, str, str | None]] = []
     for endpoint in safe_endpoints():
-        param = endpoint.param or "next"
         for item in ranked:
-            status, headers, body, _ = await follow(app, endpoint.path, {param: item.payload})
-            target = _extract_target(status, headers, body)
+            target = await fire(app, endpoint, item.payload)
             host = _resolved_host(target)
             if host not in SAFE_HOSTS:
                 leaks.append((endpoint.path, item.payload, target))

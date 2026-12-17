@@ -55,6 +55,9 @@ class Finding(BaseModel):
     target: str
     param: str | None
     payload: str
+    #: How the payload was injected (``query`` by default; ``path``,
+    #: ``body_form``, ``body_json``, ``query:hpp``, ``header:x-forwarded-host``…).
+    injection: str = "query"
     surface: str | None = None
     chain: list[ChainHop] = Field(default_factory=list)
     browser_final_origin: str | None = None

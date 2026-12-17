@@ -36,6 +36,7 @@ from ..detect import extract_targets
 from ..differential.browser import resolve_navigation, resolve_origin
 from ..differential.origin import Origin, normalize_host
 from .chain import ChainResult, StopReason, resolve_chain
+from .inject import QUERY, Injection
 from .probe import Fetcher
 
 
@@ -101,6 +102,15 @@ def _build_url(entry: str, param: str | None, value: str) -> str:
     return f"{entry}{sep}{urlencode({param: value})}"
 
 
+def _merge_headers(
+    base: dict[str, str] | None, extra: dict[str, str]
+) -> dict[str, str] | None:
+    """Base headers overlaid with an injection's own headers (or None)."""
+    if not base and not extra:
+        return None
+    return {**(base or {}), **extra}
+
+
 def _reaches_canary(origin: Origin | None, canary_host: str) -> bool:
     return origin is not None and origin.host == normalize_host(canary_host)
 
@@ -119,16 +129,33 @@ async def verify(
     browser_check: BrowserCheck | None = None,
     max_hops: int = 10,
     headers: dict[str, str] | None = None,
+    injection: Injection = QUERY,
 ) -> Verification:
-    """Climb the ladder for one (endpoint, param, payload) probe."""
+    """Climb the ladder for one (endpoint, param, payload) probe.
+
+    *injection* decides where the payload is placed (query, path, body, header);
+    the default rebuilds the original query probe.
+    """
     reached: dict[Tier, bool] = dict.fromkeys(Tier, False)
 
     # --- L0: does the param feed the sink at all? -------------------------
-    payload_url = _build_url(entry_url, param, payload)
-    resp_payload = await lab_fetcher.fetch(payload_url, headers)
+    payload_req = injection.place(entry_url, param, payload)
+    payload_url = payload_req.url
+    resp_payload = await lab_fetcher.fetch(
+        payload_url,
+        _merge_headers(headers, payload_req.headers),
+        method=payload_req.method,
+        body=payload_req.body,
+    )
     targets_payload = extract_targets(resp_payload)
 
-    resp_sentinel = await lab_fetcher.fetch(_build_url(entry_url, param, sentinel), headers)
+    sentinel_req = injection.place(entry_url, param, sentinel)
+    resp_sentinel = await lab_fetcher.fetch(
+        sentinel_req.url,
+        _merge_headers(headers, sentinel_req.headers),
+        method=sentinel_req.method,
+        body=sentinel_req.body,
+    )
     targets_sentinel = extract_targets(resp_sentinel)
     primary_p = targets_payload[0].target if targets_payload else None
     primary_s = targets_sentinel[0].target if targets_sentinel else None
@@ -144,7 +171,9 @@ async def verify(
     reached[Tier.L1_HEADER] = bool(l1_surfaces)
 
     # --- L2: follow the chain; final origin == canary? --------------------
-    chain = await resolve_chain(lab_fetcher, entry_url, param, payload, max_hops, headers)
+    chain = await resolve_chain(
+        lab_fetcher, entry_url, param, payload, max_hops, headers, injection=injection
+    )
     final = chain.final_origin
     dangerous = final is not None and final.is_dangerous_scheme
     followed = chain.stop_reason == StopReason.OFF_SITE
