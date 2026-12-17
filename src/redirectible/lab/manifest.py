@@ -36,6 +36,12 @@ class LabEndpoint:
     note: str = ""
     requires_header: tuple[str, str] | None = None
     always_offsite: bool = False
+    #: How the bypass reaches the sink. ``query`` (the default) is the classic
+    #: ``?param=payload``; the rest are the Part 2 surfaces. Used by the lab
+    #: self-consistency tests to fire each endpoint the way it is reachable.
+    inject: Literal[
+        "query", "path", "body_form", "body_json", "header", "query_hpp", "query_array"
+    ] = "query"
 
 
 MANIFEST: tuple[LabEndpoint, ...] = (
@@ -109,6 +115,56 @@ MANIFEST: tuple[LabEndpoint, ...] = (
         "/vuln/sink_dangerous", "next", "vuln", "denylist_scheme_separator", "js",
         "dangerous_scheme", "javascript:alert(1)",
         note="Allows javascript:/data: through -> XSS escalation.",
+    ),
+    # --- vulnerable: injection methods & locations (Part 2) ----------------
+    LabEndpoint(
+        "/vuln/path_redirect", None, "vuln", "startswith_scheme_host", "location",
+        "authority_affix", "https://trusted.com.evil.example",
+        note="Payload in a trailing path segment, not the query.",
+        inject="path",
+    ),
+    LabEndpoint(
+        "/vuln/post_redirect", "next", "vuln", "startswith_scheme_host", "location",
+        "authority_affix", "https://trusted.com.evil.example",
+        note="Reads 'next' from a POST form or JSON body.",
+        inject="body_form",
+    ),
+    LabEndpoint(
+        "/vuln/header_xfh", None, "vuln", None, "location",
+        "reflected_header", "evil.example",
+        note="Builds the redirect from the X-Forwarded-Host header.",
+        inject="header",
+    ),
+    LabEndpoint(
+        "/vuln/hpp_last", "next", "vuln", None, "location",
+        "param_pollution", "https://trusted.com.evil.example",
+        note="Validates the first 'next', redirects to the last (HPP).",
+        inject="query_hpp",
+    ),
+    LabEndpoint(
+        "/vuln/array_param", "next", "vuln", "startswith_scheme_host", "location",
+        "array_param", "https://trusted.com.evil.example",
+        note="Reads the bracketed 'next[]' array key.",
+        inject="query_array",
+    ),
+    # --- safe: injection-surface counterparts (Part 2) ---------------------
+    LabEndpoint(
+        "/safe/path_fixed", None, "safe", None, "location",
+        "fixed_internal_control", None,
+        note="Ignores the path segment; always same-site.",
+        inject="path",
+    ),
+    LabEndpoint(
+        "/safe/post_allowlist", "next", "safe", None, "location",
+        "exact_origin_allowlist", None,
+        note="POST body, exact origin allowlist only.",
+        inject="body_form",
+    ),
+    LabEndpoint(
+        "/safe/header_fixed", None, "safe", None, "location",
+        "fixed_internal_control", None,
+        note="Ignores X-Forwarded-Host; always same-site.",
+        inject="header",
     ),
     # --- safe: hardened endpoints and controls -----------------------------
     LabEndpoint(

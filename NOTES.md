@@ -406,3 +406,87 @@ missing file rejected.
 
 Gate: ruff clean · mypy --strict 74 files · 268 pytest · bench UNCHANGED
 (14/16=88%, FP0, exit 0). No new lab endpoints (I/O feature).
+
+## Expansion Part 2 — injection methods & locations
+
+The engine was born query-only: every probe appended `?param=payload`. Real
+open redirects also hide in path segments, POST bodies, reflected headers and
+parameter tricks (HPP, `param[]`). Part 2 generalises *where* a payload goes
+without touching the differential model, the ladder or the zero-FP guarantee.
+
+One placement primitive now threads through the whole ladder:
+`engine/inject.py` adds `ProbeRequest` (url, method, headers, body — the
+transport-neutral request a `Fetcher` consumes) and `Injection`
+(location/method/header/behavior). `Injection().place(entry, param, value)` —
+query/GET/single — rebuilds the original `?param=urlencode({param:value})` URL
+byte-for-byte, so every pre-existing probe is unchanged. `QUERY` is that
+default; `extra_injections()` is the stable extra set (HPP, array, path,
+POST form, POST JSON, `X-Forwarded-Host`, `Referer`, `X-Forwarded-For`).
+
+The `Host` header is deliberately **excluded**: injecting a real Host drives the
+ASGI framework's own virtual-host / trailing-slash redirect machinery (e.g.
+FastAPI `redirect_slashes` turns into an absolute off-site redirect built from
+Host), which reflects the framework, not an app bug — it manufactured a false
+positive on `/safe/path_fixed` during development. Honest testing needs a
+dedicated lab, so it is deferred; `X-Forwarded-Host` is the canonical
+reflected-host case.
+
+Transport: the `Fetcher` protocol gained `*, method="GET", body=None` and all
+seven implementations were updated (Fetcher, Asgi, Httpx, ProbeScheduler,
+ScopedFetcher, RateLimitedFetcher, benchmark `_CountingFetcher`), plus three
+test doubles. `AsgiFetcher` sets `scope["method"]` and a `receive()` that yields
+the body once. Scope checks only the URL host, never a header value, so a
+header-injected host never trips the scope gate.
+
+Scanner enumeration (`scanner.py`): `scan_param` runs QUERY exactly as before,
+then each `extra_injection()` behind a cheap `_l0_live` pre-gate (two
+guard-passing in-scope markers; skip if the target doesn't vary on them —
+mirrors the baseline input-control test). It keeps the single strongest finding
+(`_stronger` by severity → tier → disagreement; ties keep QUERY), so extra
+surfaces can only raise a result, never add a second finding or change a
+query-only verdict. The confirming surface is recorded on `Finding.injection`
+(default `"query"`, keeps all prior findings/tests unchanged). Header injection
+uses a single bare-canary-host candidate (a header sink reflects a host, not a
+URL), so it confirms by chain (L2), not OOB (L4). `baseline_control` picks
+`HEADER_BENIGN_SHAPES` (host varies with the marker) for header injections so a
+header-driven redirect still reads as input-controlled.
+
+Lab (`lab/app.py`, `lab/manifest.py`): 5 vuln + 3 safe endpoints, each reachable
+only through its own surface, with an `inject` column on `LabEndpoint` so the
+self-consistency tests fire each the right way:
+- `/vuln/path_redirect` (path), `/vuln/post_redirect` (POST body),
+  `/vuln/header_xfh` (X-Forwarded-Host), `/vuln/hpp_last` (HPP last wins),
+  `/vuln/array_param` (`next[]`).
+- `/safe/path_fixed`, `/safe/post_allowlist`, `/safe/header_fixed` — same
+  surfaces, hardened; all stay silent through the full ranked queue.
+POST bodies are read with a manual `_body_next` (json.loads / parse_qs), **not**
+`request.form()`, because that needs `python-multipart` which CI's `.[dev]`
+lacks and `filterwarnings=error` would turn its import warning into a failure.
+
+Checkpoint self-review (bug caught + fixed): `_l0_live` first probed with an
+obviously off-site marker that guarded endpoints reject, so `/vuln/post_redirect`
+and `/vuln/array_param` were wrongly skipped (the gate saw no variation). Fixed
+to probe two guard-passing in-scope markers and check the target varies. Also
+caught and fixed: a stray constant between imports in `test_lab.py` (ruff E402),
+and the stale "26-endpoint" docstring in `benchmark.py`.
+
+Overclaim check: nothing here auto-claims more than it proves. Path/body/HPP/
+array carry a full canary nonce → observed out-of-band (L4). Header reflects a
+bare host → confirmed by followed chain only (L2). No DOM/OAuth claims in this
+part.
+
+Benchmark baseline raised (recall legitimately rose, as the spec allows):
+**14/16 → 19/21 (90%)**, FP 0, findings on any safe endpoint 0, precision 100%.
+The two non-confirmed vuln are the pre-existing client-side JS sinks
+(`sink_dangerous` L0, `sink_js` L1), unchanged. CI `--min-recall` 0.875 → 0.9.
+`tests/test_benchmark.py` baseline + counts (34/21/13, vuln_confirmed 19) and
+`tests/test_engine.py` `EXPECTED_TIER` updated for the 5 new paths.
+
+Tests: `tests/test_inject.py` — `Injection.place` per location/behavior
+(query byte-identical, path-encoded segment, form/JSON bodies, header → bare
+host, inert when no host), Fetcher POST-body round-trip, and engine-level each
+new vuln endpoint confirmed with its expected `injection` label + each new safe
+endpoint silent.
+
+Gate: ruff clean · mypy --strict 76 files · 310 pytest · bench 19/21=90%, FP0,
+exit 0.

@@ -14,7 +14,8 @@ attacker host is whatever a payload injects.
 
 from __future__ import annotations
 
-from urllib.parse import quote, unquote
+import json as _json
+from urllib.parse import parse_qs, quote, unquote
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse
@@ -145,6 +146,104 @@ def _register_sinks(app: FastAPI) -> None:
     ]
     for path, handler in routes:
         app.add_api_route(path, handler, methods=["GET"], name=path.strip("/").replace("/", "_"))
+
+
+# --- vulnerable: injection methods & locations (Part 2) ---------------------
+
+
+async def _body_next(request: Request) -> str | None:
+    """Read ``next`` from a JSON or urlencoded POST body.
+
+    Parsed by hand (``json`` + ``parse_qs``) so the lab needs no
+    ``python-multipart`` dependency, which the CI ``.[dev]`` install omits.
+    """
+    raw = await request.body()
+    if "json" in request.headers.get("content-type", ""):
+        try:
+            data = _json.loads(raw or b"{}")
+        except _json.JSONDecodeError:
+            return None
+        value = data.get("next") if isinstance(data, dict) else None
+        return value if isinstance(value, str) else None
+    values = parse_qs(raw.decode("utf-8", "replace")).get("next")
+    return values[0] if values else None
+
+
+def _register_injection_endpoints(app: FastAPI) -> None:
+    """One vulnerable endpoint per non-query injection surface.
+
+    Each uses the same bypassable ``startswith`` guard as the query sinks, but
+    reached through a different surface: a path segment, a POST body, a
+    reflected header, HTTP Parameter Pollution, or a bracketed array key. A
+    plain query probe cannot reach any of them, so detecting them is the whole
+    point of the injection abstraction.
+    """
+
+    async def path_redirect(request: Request) -> Response:
+        # Payload rides in a trailing path segment (single server-side decode).
+        dest = unquote(request.path_params["dest"])
+        if _allowed_by_startswith(dest):
+            return _redirect(dest)
+        return _rejected()
+
+    async def post_redirect(request: Request) -> Response:
+        value = await _body_next(request)
+        if value is not None and _allowed_by_startswith(value):
+            return _redirect(value)
+        return _rejected()
+
+    async def header_xfh(request: Request) -> Response:
+        # Classic reverse-proxy bug: build the absolute redirect from a header.
+        xfh = request.headers.get("x-forwarded-host")
+        if xfh:
+            return _redirect(f"https://{xfh}/account")
+        return _rejected()
+
+    async def hpp_last(request: Request) -> Response:
+        # A front-end validates the FIRST occurrence; the app uses the LAST.
+        values = request.query_params.getlist("next")
+        if not values:
+            return _rejected()
+        first, last = values[0], values[-1]
+        if first in ("https://trusted.com/", "https://trusted.com"):
+            return _redirect(last)
+        return _rejected()
+
+    async def array_param(request: Request) -> Response:
+        # The app reads the bracketed array key; a scalar ``next`` is ignored.
+        values = request.query_params.getlist("next[]")
+        if values and _allowed_by_startswith(values[0]):
+            return _redirect(values[0])
+        return _rejected()
+
+    app.add_api_route(
+        "/vuln/path_redirect/{dest:path}", path_redirect, methods=["GET"], name="vuln_path_redirect"
+    )
+    app.add_api_route("/vuln/post_redirect", post_redirect, methods=["POST"], name="vuln_post")
+    app.add_api_route("/vuln/header_xfh", header_xfh, methods=["GET"], name="vuln_header_xfh")
+    app.add_api_route("/vuln/hpp_last", hpp_last, methods=["GET"], name="vuln_hpp_last")
+    app.add_api_route("/vuln/array_param", array_param, methods=["GET"], name="vuln_array_param")
+
+
+def _register_injection_safe(app: FastAPI) -> None:
+    """Safe counterparts for each Part 2 surface: never input-controlled."""
+
+    async def path_fixed(request: Request) -> Response:
+        return _redirect("/dashboard")  # ignores the path segment
+
+    async def post_allowlist(request: Request) -> Response:
+        value = await _body_next(request)
+        allowed = {"https://trusted.com", "https://trusted.com/"}
+        return _redirect(value) if value is not None and value in allowed else _rejected()
+
+    async def header_fixed(request: Request) -> Response:
+        return _redirect("/dashboard")  # ignores X-Forwarded-Host
+
+    app.add_api_route(
+        "/safe/path_fixed/{dest:path}", path_fixed, methods=["GET"], name="safe_path_fixed"
+    )
+    app.add_api_route("/safe/post_allowlist", post_allowlist, methods=["POST"], name="safe_post")
+    app.add_api_route("/safe/header_fixed", header_fixed, methods=["GET"], name="safe_header_fixed")
 
 
 # --- safe: hardened endpoints that must never emit an open redirect ---------
@@ -357,6 +456,8 @@ def create_app() -> FastAPI:
     for path, param, validator in VALIDATOR_ENDPOINTS:
         _add_validator_endpoint(app, path, param, validator)
     _register_sinks(app)
+    _register_injection_endpoints(app)
+    _register_injection_safe(app)
     _register_safe(app)
     _register_recon(app)
     return app

@@ -14,12 +14,14 @@ import asyncio
 from dataclasses import dataclass
 
 from ..canary.sink import mint_nonce
+from ..detect import extract_targets
 from ..differential.origin import Origin
 from ..differential.panel import DifferentialResult, evaluate
 from .canary_payload import nonce_payloads
 from .chain import ChainResult
 from .controls import baseline_control, negative_control
 from .finding import ChainHop, Finding, Severity, classify_severity
+from .inject import QUERY, Injection, extra_injections
 from .probe import Fetcher
 from .rank import generate_ranked
 from .verify import BrowserCheck, Tier, Verification, verify
@@ -48,6 +50,19 @@ class Candidate:
 def _sort_key(c: Candidate) -> tuple[int, int, int, str]:
     dangerous_rank = 1 if c.result.is_dangerous_scheme else 0
     return (-c.result.disagreement_score, dangerous_rank, len(c.payload), c.payload)
+
+
+def _finding_strength(findings: list[Finding]) -> tuple[int, int, int]:
+    """Rank one injection's result; empty is weakest. Higher wins."""
+    if not findings:
+        return (-1, -1, -1)
+    f = findings[0]
+    return (int(f.severity), int(f.confidence_tier), f.disagreement_score)
+
+
+def _stronger(current: list[Finding], other: list[Finding]) -> list[Finding]:
+    """Keep the stronger of two single-finding results; ties keep *current*."""
+    return other if _finding_strength(other) > _finding_strength(current) else current
 
 
 def _build_candidates(
@@ -80,6 +95,20 @@ def _build_candidates(
 
     cands.sort(key=_sort_key)
     return cands
+
+
+def _candidates_for(
+    injection: Injection, trusted_base: Origin, canary_host: str
+) -> list[Candidate]:
+    """Candidates for one injection.
+
+    A header sink reflects a *host*, not a URL, so header injections probe with
+    the bare canary host (one candidate, no nonce -> confirmed at L2, not L4).
+    Every other location consumes a URL and uses the full nonce/dangerous set.
+    """
+    if injection.location == "header":
+        return [Candidate(canary_host, evaluate(canary_host, trusted_base), None, None)]
+    return _build_candidates(trusted_base, canary_host)
 
 
 def _chain_hops(chain: ChainResult) -> list[ChainHop]:
@@ -126,7 +155,8 @@ class Scanner:
     max_hops: int = 10
 
     async def _verify(self, c: Candidate, entry: str, param: str | None,
-                      headers: dict[str, str] | None) -> Verification:
+                      headers: dict[str, str] | None,
+                      injection: Injection) -> Verification:
         use_canary = self.canary_fetcher is not None and c.nonce is not None
         return await verify(
             self.lab_fetcher,
@@ -140,7 +170,40 @@ class Scanner:
             browser_check=self.browser_check,
             max_hops=self.max_hops,
             headers=headers,
+            injection=injection,
         )
+
+    async def _l0_live(
+        self, injection: Injection, entry: str, param: str | None,
+        headers: dict[str, str] | None,
+    ) -> bool:
+        """Cheap two-probe gate: does this injection location feed the sink?
+
+        Probes with two *guard-passing* in-scope markers (not an obviously
+        off-site value, which guarded endpoints reject) and asks whether the
+        reflected target varies with input -- the same signal the baseline
+        control uses, but in two requests. A fixed or ignored surface gives the
+        same target twice and is skipped before the full controls + ladder run.
+        The default query injection skips this gate (it always runs, unchanged).
+        """
+        if injection.location == "header":
+            marker_a, marker_b = "sub-l0a.trusted.com", "sub-l0b.trusted.com"
+        else:
+            marker_a = "https://trusted.com/redirectible-l0a"
+            marker_b = "https://trusted.com/redirectible-l0b"
+
+        async def primary(value: str) -> str | None:
+            req = injection.place(entry, param, value)
+            merged = {**(headers or {}), **req.headers} or None
+            resp = await self.lab_fetcher.fetch(
+                req.url, merged, method=req.method, body=req.body
+            )
+            targets = extract_targets(resp)
+            return targets[0].target if targets else None
+
+        ta = await primary(marker_a)
+        tb = await primary(marker_b)
+        return (ta is not None or tb is not None) and ta != tb
 
     async def scan_param(
         self,
@@ -150,16 +213,47 @@ class Scanner:
         *,
         headers: dict[str, str] | None = None,
     ) -> list[Finding]:
-        """Return findings for one (endpoint, param), after controls + ladder."""
-        baseline = await baseline_control(self.lab_fetcher, entry, param, headers)
+        """Return findings for one (endpoint, param), across injection surfaces.
+
+        The default query injection always runs (identical to before). Each
+        extra surface (HPP/array query, path, POST body, reflected header) runs
+        only if a cheap L0 gate shows it feeds the sink. The single strongest
+        hit across all surfaces is emitted; ties go to the query injection.
+        """
+        best: list[Finding] = await self._scan_injection(
+            QUERY, entry, param, trusted_base, headers
+        )
+        for injection in extra_injections():
+            if injection.needs_param and param is None:
+                continue
+            if not await self._l0_live(injection, entry, param, headers):
+                continue
+            found = await self._scan_injection(injection, entry, param, trusted_base, headers)
+            best = _stronger(best, found)
+        return best
+
+    async def _scan_injection(
+        self,
+        injection: Injection,
+        entry: str,
+        param: str | None,
+        trusted_base: Origin,
+        headers: dict[str, str] | None,
+    ) -> list[Finding]:
+        """Controls + ranked ladder for one (endpoint, param, injection)."""
+        baseline = await baseline_control(
+            self.lab_fetcher, entry, param, headers, injection
+        )
         if baseline.suppresses:
             return []
-        if await negative_control(self.lab_fetcher, entry, param, self.canary_host, headers):
+        if await negative_control(
+            self.lab_fetcher, entry, param, self.canary_host, headers, injection
+        ):
             return []  # detector misfires here; everything is suspect
 
-        candidates = _build_candidates(trusted_base, self.canary_host)
+        candidates = _candidates_for(injection, trusted_base, self.canary_host)
         verifications = await asyncio.gather(
-            *(self._verify(c, entry, param, headers) for c in candidates)
+            *(self._verify(c, entry, param, headers, injection) for c in candidates)
         )
         pairs = list(zip(candidates, verifications, strict=True))
 
@@ -185,7 +279,9 @@ class Scanner:
 
         reproduced = False
         if best_v.tier >= Tier.L2_CHAIN:
-            reproduced = await self._double_confirm(best_c, entry, param, trusted_base, headers)
+            reproduced = await self._double_confirm(
+                best_c, entry, param, trusted_base, headers, injection
+            )
             if not reproduced:
                 return []  # confirmed hit that would not reproduce: drop
 
@@ -212,6 +308,7 @@ class Scanner:
             severity=severity,
             reproduced=reproduced,
             stop_reason=best_v.notes,
+            injection=injection.label,
         )
         return [finding]
 
@@ -234,11 +331,13 @@ class Scanner:
         param: str | None,
         trusted_base: Origin,
         headers: dict[str, str] | None,
+        injection: Injection,
     ) -> bool:
         """Re-verify a confirmed hit with a fresh nonce; True if it reproduces."""
         if candidate.shape_index is None or trusted_base.host is None:
-            # No nonce-bearing shape to re-mint (e.g. dangerous payload): re-run as-is.
-            v = await self._verify(candidate, entry, param, headers)
+            # No nonce-bearing shape to re-mint (e.g. dangerous/header payload):
+            # re-run as-is.
+            v = await self._verify(candidate, entry, param, headers, injection)
             return v.tier >= Tier.L2_CHAIN
         nonce2 = mint_nonce()
         payload2 = nonce_payloads(
@@ -247,5 +346,5 @@ class Scanner:
         recheck = Candidate(
             payload2, evaluate(payload2, trusted_base), nonce2, candidate.shape_index
         )
-        v = await self._verify(recheck, entry, param, headers)
+        v = await self._verify(recheck, entry, param, headers, injection)
         return v.tier >= Tier.L2_CHAIN

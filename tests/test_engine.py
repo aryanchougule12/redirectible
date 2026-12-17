@@ -56,6 +56,15 @@ EXPECTED_TIER: dict[str, Tier] = {
     "/vuln/sink_js": Tier.L1_HEADER,
     # Dangerous scheme: client-side code exec, not an off-site navigation.
     "/vuln/sink_dangerous": Tier.L0_CANDIDATE,
+    # Part 2 injection surfaces. Path/body/HPP/array all carry a full canary
+    # nonce payload, so each is observed out-of-band (L4). The header surface
+    # reflects a bare host (X-Forwarded-Host: <host>) that cannot carry a nonce,
+    # so it confirms by followed chain only (L2).
+    "/vuln/path_redirect": Tier.L4_OOB_PROVEN,
+    "/vuln/post_redirect": Tier.L4_OOB_PROVEN,
+    "/vuln/hpp_last": Tier.L4_OOB_PROVEN,
+    "/vuln/array_param": Tier.L4_OOB_PROVEN,
+    "/vuln/header_xfh": Tier.L2_CHAIN,
 }
 
 

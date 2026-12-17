@@ -259,10 +259,15 @@ class _CountingFetcher:
         self.count = 0
 
     async def fetch(
-        self, url: str, headers: Mapping[str, str] | None = None
+        self,
+        url: str,
+        headers: Mapping[str, str] | None = None,
+        *,
+        method: str = "GET",
+        body: bytes | None = None,
     ) -> ProbeResponse:
         self.count += 1
-        return await self.inner.fetch(url, headers)
+        return await self.inner.fetch(url, headers, method=method, body=body)
 
 
 class _FetchingScanner:
