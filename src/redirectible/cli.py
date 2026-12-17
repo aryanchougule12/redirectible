@@ -357,9 +357,40 @@ def lab_serve(
 
 
 @app.command()
-def bench() -> None:
-    """Score the engine against the lab manifest (implemented in Step 6)."""
-    typer.echo("bench: not yet implemented (Step 6).")
+def bench(
+    out: Annotated[
+        Path, typer.Option("--out", help="Directory for results.json + summary.md.")
+    ] = Path("benchmark/results"),
+    min_recall: Annotated[
+        float, typer.Option("--min-recall", help="Fail if recall drops below this.")
+    ] = 0.0,
+    max_fp: Annotated[
+        int, typer.Option("--max-fp", help="Fail if false positives exceed this.")
+    ] = 0,
+) -> None:
+    """Score the engine against the ground-truth lab; write results and a table.
+
+    With --min-recall / --max-fp this is the CI regression gate: it exits
+    non-zero if recall drops or any false positive (or any finding on a safe
+    endpoint) appears.
+    """
+    from .benchmark import result_to_markdown, run_benchmark, write_results
+
+    result = asyncio.run(run_benchmark())
+    write_results(result, out)
+    typer.echo(result_to_markdown(result))
+
+    failures: list[str] = []
+    if result.recall < min_recall:
+        failures.append(f"recall {result.recall:.3f} < min {min_recall:.3f}")
+    if result.false_positives > max_fp:
+        failures.append(f"false positives {result.false_positives} > max {max_fp}")
+    if result.safe_findings_any_tier > 0:
+        failures.append(f"{result.safe_findings_any_tier} finding(s) on safe endpoints")
+    if failures:
+        typer.echo("REGRESSION: " + "; ".join(failures))
+        raise typer.Exit(1)
+    typer.echo(f"Results written to {out}/")
 
 
 @app.command()

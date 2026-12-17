@@ -1,0 +1,102 @@
+"""Benchmark harness tests.
+
+These make the headline numbers themselves tested claims: the harness runs
+deterministically, recall meets the published threshold, there are zero false
+positives (and zero findings of any kind on safe endpoints), and results.json
+carries the schema the README and CI depend on.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from redirectible.benchmark import (
+    BenchmarkResult,
+    result_to_dict,
+    result_to_markdown,
+    run_benchmark,
+    write_results,
+)
+from redirectible.lab.manifest import MANIFEST
+
+#: The published recall baseline (also the CI regression threshold). All nine
+#: validator idioms plus the five sink mechanisms confirm at L2+; only the two
+#: client-side JS sinks need a real browser (L3) and so are not confirmed here.
+BASELINE_RECALL = 0.875
+
+
+@pytest.fixture
+async def result() -> BenchmarkResult:
+    return await run_benchmark()
+
+
+def test_counts_match_manifest(result: BenchmarkResult) -> None:
+    vuln = sum(1 for e in MANIFEST if e.expected == "vuln")
+    safe = sum(1 for e in MANIFEST if e.expected == "safe")
+    assert result.total_endpoints == len(MANIFEST) == 26
+    assert result.vuln_total == vuln == 16
+    assert result.safe_total == safe == 10
+    assert len(result.endpoints) == len(MANIFEST)
+
+
+def test_recall_meets_baseline(result: BenchmarkResult) -> None:
+    assert result.recall >= BASELINE_RECALL
+    assert result.vuln_confirmed == 14
+
+
+def test_zero_false_positives(result: BenchmarkResult) -> None:
+    assert result.false_positives == 0
+    assert result.safe_findings_any_tier == 0
+    assert result.precision == 1.0
+    assert result.passed is True
+    # Spelled out: not one safe endpoint produced a finding at any tier.
+    for e in result.endpoints:
+        if e.expected == "safe":
+            assert not e.detected, f"{e.path} must stay silent"
+
+
+def test_every_validator_idiom_is_bypassed(result: BenchmarkResult) -> None:
+    # Each distinct validator idiom with a vulnerable endpoint is confirmed on
+    # at least one of its endpoints (the JS-sink endpoints are the only misses).
+    idioms = {e.validator for e in MANIFEST if e.expected == "vuln" and e.validator}
+    confirmed_idioms = {
+        r.validator for r in result.by_validator if r.confirmed > 0
+    }
+    assert idioms <= confirmed_idioms
+
+
+async def test_deterministic(result: BenchmarkResult) -> None:
+    again = await run_benchmark()
+    # Verdicts and all counts are stable run to run (nonce values aside).
+    assert result_to_dict(result) == result_to_dict(again)
+
+
+def test_results_json_schema(result: BenchmarkResult, tmp_path: Path) -> None:
+    json_path, md_path = write_results(result, tmp_path / "out")
+    data = json.loads(json_path.read_text())
+    for key in (
+        "recall",
+        "vuln_total",
+        "vuln_confirmed",
+        "false_positives",
+        "safe_findings_any_tier",
+        "precision",
+        "per_tier",
+        "by_validator",
+        "target_requests",
+        "endpoints",
+    ):
+        assert key in data, f"results.json missing {key}"
+    assert isinstance(data["endpoints"], list)
+    row = data["endpoints"][0]
+    assert {"path", "expected", "confirmed", "tier"} <= set(row)
+    assert md_path.read_text().startswith("_Results on a self-authored")
+
+
+def test_markdown_table_reflects_numbers(result: BenchmarkResult) -> None:
+    md = result_to_markdown(result)
+    assert f"{result.vuln_confirmed}/{result.vuln_total}" in md
+    assert "False positives" in md

@@ -1,0 +1,35 @@
+{
+  "_comment": "Fill these in on a networked machine. Do NOT commit invented numbers. Copy to results.json when measured.",
+  "lab": {
+    "total_endpoints": 26,
+    "vulnerable": 16,
+    "safe": 10,
+    "source": "src/redirectible/lab/manifest.py"
+  },
+  "tools": [
+    {
+      "name": "redirectible",
+      "version": null,
+      "true_positives": null,
+      "false_positives": null,
+      "recall": null,
+      "notes": "Run `redirectible bench`; copy from ../results/results.json."
+    },
+    {
+      "name": "OpenRedireX",
+      "version": null,
+      "true_positives": null,
+      "false_positives": null,
+      "recall": null,
+      "notes": "See adapters/openredirex.sh. Not run in this sandbox."
+    },
+    {
+      "name": "Oralyzer",
+      "version": null,
+      "true_positives": null,
+      "false_positives": null,
+      "recall": null,
+      "notes": "See adapters/oralyzer.sh. Not run in this sandbox."
+    }
+  ]
+}

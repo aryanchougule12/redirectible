@@ -259,3 +259,41 @@ confidence.
 - L3 Playwright still SKIPPED (Chromium binary absent; `--browser` bundle has no
   screenshot.png, finding stays L4 via canary).
 - Gate: ruff clean · bare mypy **48 files** · **194 pytest passed** (171 + 23 new).
+
+## Step 6 — benchmark harness, CI regression gate, docs
+
+- **src/redirectible/benchmark.py** — the harness lives in the installed package
+  so `redirectible bench` works after `pip install`; `benchmark/run.py` is a thin
+  wrapper around it (shared code → numbers can't drift). Scans all 26 MANIFEST
+  endpoints against counted lab+canary `AsgiFetcher`s (shared `no_delay`
+  ProbeConfig). Confirmed = tier ≥ L2_CHAIN. Computes recall, FP, precision,
+  per-tier, by-validator (best tier per idiom), and request counts. `.passed` =
+  (false_positives == 0 and safe_findings_any_tier == 0). `write_results` emits
+  `results.json` (sort_keys, deterministic) + `summary.md`. Uses `severity.name`
+  (Severity is IntEnum, `.value` is int).
+- **cli.py `bench`** — real now (was a stub): `--out`, `--min-recall` (default 0.0),
+  `--max-fp` (default 0); runs harness, writes results, echoes markdown, regression
+  gate (recall < min_recall OR fp > max_fp OR any safe finding → `REGRESSION: …`,
+  exit 1).
+- **benchmark/compare/** — honest competitor story: adapter STUBS (openredirex.sh,
+  oralyzer.sh, `exit 2`), exact install/run instructions in README.md, empty
+  results.template.json, `endpoints.py` (prints 26 lab URLs with `param=FUZZ`).
+  **No fabricated competitor numbers** — this sandbox has no network.
+- **.github/workflows/ci.yml** — matrix py3.11+3.12; install `.[dev]` → `ruff check .`
+  → `mypy --strict src tests` → `pytest -q` → `redirectible bench --min-recall 0.875
+  --max-fp 0`. Badges in README.
+- **Docs** — README (thesis + trusted.com@evil.example diagram, 4 pillars, ASCII
+  architecture, benchmark table embedded verbatim between `BENCHMARK:START/END`,
+  ladder, quickstart, CLI table, Safety & authorization, honest limitations,
+  roadmap), METHODOLOGY.md, CONTRIBUTING.md, SECURITY.md, LICENSE (MIT, Aryan
+  Chougule 2026).
+- **tests/test_benchmark.py** — makes the headline a tested claim: counts
+  (26/16/10), recall ≥ 0.875 (14 confirmed), FP == 0 + precision 1.0 + passed,
+  every idiom bypassed, deterministic, JSON schema, markdown reflects numbers.
+  test_cli.py bench tests updated (runs+writes; gate fails at --min-recall 0.999).
+- **Measured (deterministic):** Recall 14/16 = 88%, FP 0, safe findings 0,
+  precision 100%, tiers L4:12 L2:2 L1:1 L0:1, target_requests 706, canary 70.
+  2 unconfirmed = client-side JS sinks (need L3/Chromium, absent) — reported
+  honestly, not inflated.
+- **Gate (full tree): ruff clean · mypy --strict 50 files · 202 pytest passed ·
+  bench exit 0.** README benchmark table == `redirectible bench` output exactly.

@@ -185,7 +185,18 @@ def test_scan_browser_toggle(
     assert res.exit_code == 0, res.stdout
 
 
-def test_bench_is_stubbed(runner: CliRunner) -> None:
-    res = runner.invoke(cli.app, ["bench"])
-    assert res.exit_code == 0
-    assert "Step 6" in res.stdout
+def test_bench_runs_and_writes(runner: CliRunner, tmp_path: Path) -> None:
+    out = tmp_path / "bench"
+    res = runner.invoke(cli.app, ["bench", "--out", str(out), "--min-recall", "0.5"])
+    assert res.exit_code == 0, res.stdout
+    assert (out / "results.json").is_file()
+    assert (out / "summary.md").is_file()
+    assert "Recall" in res.stdout
+
+
+def test_bench_regression_gate_fails(runner: CliRunner, tmp_path: Path) -> None:
+    res = runner.invoke(
+        cli.app, ["bench", "--out", str(tmp_path / "b"), "--min-recall", "0.999"]
+    )
+    assert res.exit_code == 1
+    assert "REGRESSION" in res.stdout
