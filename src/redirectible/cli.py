@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Annotated
 import typer
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     import httpx
     from rich.console import Console
@@ -466,6 +466,21 @@ def _select_sources(sources_csv: str | None, *, passive_only: bool) -> list[str]
     return [k for k in _ALL_SOURCES if k in set(requested)]
 
 
+def drop_passive_for_ip(keys: Sequence[str], host: str) -> tuple[list[str], bool]:
+    """Drop passive source keys when *host* is an IP literal or loopback.
+
+    Passive archives are keyed by registrable domain, so they only return noise
+    for such targets. The active sources (crawl/sitemap/js) are kept untouched.
+    Returns ``(kept_keys, skipped)`` where *skipped* is True iff any passive key
+    was dropped, so the caller can emit the one-line notice.
+    """
+    from .engine.scope import is_ip_or_loopback
+
+    if any(k in _PASSIVE_KEYS for k in keys) and is_ip_or_loopback(host):
+        return [k for k in keys if k not in _PASSIVE_KEYS], True
+    return list(keys), False
+
+
 async def _run_hunt(
     target: str,
     *,
@@ -545,6 +560,7 @@ async def _run_hunt(
 
         sources: list[UrlSource] = []
         crawl_sources: list[CrawlSource] = []
+        enabled, skipped_passive_for_ip = drop_passive_for_ip(enabled, host)
         passive_enabled = [k for k in enabled if k in _PASSIVE_KEYS]
         if passive_enabled:
             client = await build_passive_client(stack)
@@ -573,6 +589,9 @@ async def _run_hunt(
 
         def progress(message: str) -> None:
             con.print(f"[dim]·[/dim] {message}")
+
+        if skipped_passive_for_ip:
+            progress("passive sources skipped for IP/loopback target")
 
         if render and crawl_sources:
             from .engine.browser_verify import playwright_available

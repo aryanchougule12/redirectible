@@ -23,7 +23,7 @@ from fastapi.responses import HTMLResponse, PlainTextResponse
 
 from ..differential.origin import _canonical_ipv4, normalize_host
 from ..differential.validators import PANEL, Validator
-from .manifest import CANARY_HOST
+from .manifest import CANARY_HOST, FUZZ_MANIFEST, MANIFEST
 
 TRUSTED_HOST = "trusted.com"
 TRUSTED_SCHEME = "https"
@@ -574,6 +574,7 @@ _INDEX_HTML = f"""<!doctype html><html><head>
 <a href="/vuln/sink_authed?next=/members">members area</a>
 <a href="{OFFHOST_DECOY}">partner (off-host)</a>
 <a href="/pages/more">more pages</a>
+<a href="/pages/all">all endpoints</a>
 <form action="/vuln/sink_location" method="get"><input name="next"></form>
 <h2>quick links</h2>
 <a href="/fuzz/query_sink">go</a>
@@ -634,6 +635,41 @@ a.textContent = "go";
 document.getElementById("app").appendChild(a);
 </script></body></html>"""
 
+def _all_endpoints_html() -> str:
+    """A depth-1 hub page linking every manifest endpoint, built from ground truth.
+
+    Linked from ``/`` so a crawl of depth >= 2 (the dashboard default) discovers
+    the full surface -- every vulnerable, safe and fuzz-only endpoint -- and a
+    live run with fuzz on populates the findings table without crashing. It is a
+    depth-1 page, so a depth-1 ceiling never fetches it (the crawler-depth
+    invariants hold). An endpoint with a redirect param is linked with a benign
+    one (``?param=/x``) so the candidate filter picks it up; a paramless one
+    (path injection, or a fuzz-only sink discovered without a param) is linked
+    bare, to be discovered now and fuzzed into a candidate. Plain ``<a href>``
+    only, no script -- the static crawler must see every link. The deep-reach
+    marker lives only at depth 4 and is deliberately not a manifest row, so it
+    never appears here.
+    """
+    links = []
+    for e in (*MANIFEST, *FUZZ_MANIFEST):
+        # A fuzz-only endpoint is discovered paramless by design (the param is
+        # what fuzz *synthesizes*), so it must be linked bare -- linking it with
+        # its param would make it an observed candidate and break the fuzz-only
+        # invariant. Everything else is linked with a benign redirect value.
+        if e.param is not None and not e.fuzz_only:
+            href = f"{e.path}?{e.param}=/x"
+        else:
+            href = e.path
+        links.append(f'<a href="{href}">{e.path}</a>')
+    body = "\n".join(links)
+    return (
+        '<!doctype html><html><head><title>all endpoints</title></head><body>\n'
+        f"<h1>all endpoints</h1>\n{body}\n</body></html>"
+    )
+
+
+_ALL_HTML = _all_endpoints_html()
+
 _ROBOTS_TXT = f"""User-agent: *
 Disallow: /vuln/sink_authed
 Sitemap: https://{RECON_HOST}/sitemap.xml
@@ -680,6 +716,9 @@ def _register_recon(app: FastAPI) -> None:
     async def more(request: Request) -> Response:
         return HTMLResponse(_MORE_HTML)
 
+    async def all_endpoints(request: Request) -> Response:
+        return HTMLResponse(_ALL_HTML)
+
     async def level3(request: Request) -> Response:
         return HTMLResponse(_LEVEL3_HTML)
 
@@ -704,6 +743,7 @@ def _register_recon(app: FastAPI) -> None:
     routes = [
         ("/", index),
         ("/pages/more", more),
+        ("/pages/all", all_endpoints),
         ("/pages/level3", level3),
         ("/pages/level4", level4),
         ("/pages/spa", spa),

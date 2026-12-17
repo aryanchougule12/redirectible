@@ -36,6 +36,8 @@ class _ReconView(Protocol):
     @property
     def scope_refusals(self) -> int: ...
     @property
+    def unreachable(self) -> int: ...
+    @property
     def dedup_ratio(self) -> float: ...
 
 _SEVERITY_STYLE = {
@@ -108,6 +110,11 @@ def render_recon(recon: _ReconView, console: Console | None = None) -> None:
         f"{recon.candidates} candidate(s) after filter + dedup "
         f"(dedup collapsed {recon.dedup_ratio * 100:.0f}%){synth_note}."
     )
+    if recon.unreachable:
+        con.print(
+            f"[yellow]{recon.unreachable} candidate(s) unreachable and skipped "
+            f"(transport failures); every reachable candidate was still scanned.[/yellow]"
+        )
     if recon.scope_dropped:
         con.print(
             f"[green]Scope lock dropped {recon.scope_dropped} off-scope URL(s) "

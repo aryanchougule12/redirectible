@@ -15,3 +15,6 @@ dist/
 # Tool output
 findings/
 benchmark/results/
+
+# Default CLI output directory
+redirectible-report/

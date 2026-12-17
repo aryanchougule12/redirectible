@@ -351,6 +351,7 @@ def test_funnel_frame_carries_synth_count() -> None:
         "candidates": 0,
         "scanning": 3,
         "synth": 3,
+        "unreachable": 0,
     }
 
 

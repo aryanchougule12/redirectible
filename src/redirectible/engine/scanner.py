@@ -23,7 +23,7 @@ from .controls import baseline_control, negative_control
 from .finding import ChainHop, Finding, Severity, classify_severity
 from .impact import classify_impact
 from .inject import QUERY, Injection, extra_injections
-from .probe import Fetcher
+from .probe import Fetcher, ProbeError
 from .rank import generate_ranked
 from .verify import BrowserCheck, Tier, Verification, verify
 
@@ -162,6 +162,10 @@ class Scanner:
     canary_ip: str | None = None
     browser_check: BrowserCheck | None = None
     max_hops: int = 10
+    #: Targets dropped during the most recent :meth:`scan` because a transport
+    #: failure made them unreachable. Overwritten by each :meth:`scan`; surfaced
+    #: in the recon summary so one bad candidate is counted, not crashed on.
+    unreachable: int = 0
 
     async def _verify(self, c: Candidate, entry: str, param: str | None,
                       headers: dict[str, str] | None,
@@ -271,10 +275,22 @@ class Scanner:
         candidates = _candidates_for(
             injection, trusted_base, self.canary_host, self.canary_ip
         )
-        verifications = await asyncio.gather(
-            *(self._verify(c, entry, param, headers, injection) for c in candidates)
+        results = await asyncio.gather(
+            *(self._verify(c, entry, param, headers, injection) for c in candidates),
+            return_exceptions=True,
         )
-        pairs = list(zip(candidates, verifications, strict=True))
+        # A transport drop while verifying one payload shape must not abort the
+        # whole candidate: drop that shape and keep the rest. A non-transport
+        # error is a real bug, so re-raise it. If no shape survives, no finding.
+        pairs: list[tuple[Candidate, Verification]] = []
+        for c, r in zip(candidates, results, strict=True):
+            if isinstance(r, ProbeError):
+                continue
+            if isinstance(r, BaseException):
+                raise r
+            pairs.append((c, r))
+        if not pairs:
+            return []
 
         # Keep the most impactful: severity first (a client-side XSS outranks a
         # bare off-site redirect even at lower confidence), then tier, then score.
@@ -333,16 +349,29 @@ class Scanner:
         return [finding.model_copy(update={"impact": classify_impact(finding)})]
 
     async def scan(self, targets: list[ScanTarget]) -> list[Finding]:
-        """Scan every target concurrently; findings sorted by severity then tier."""
-        results = await asyncio.gather(
-            *(
-                self.scan_param(
+        """Scan every target concurrently; findings sorted by severity then tier.
+
+        A per-target transport failure (:class:`ProbeError`) is non-fatal: that
+        target yields no findings and bumps :attr:`unreachable`, while every
+        reachable target still scans. A non-transport exception is a real bug and
+        propagates.
+        """
+        errors = 0
+
+        async def _one(t: ScanTarget) -> list[Finding]:
+            nonlocal errors
+            try:
+                return await self.scan_param(
                     t.entry, t.param, t.trusted_base,
                     headers=t.headers, synthetic=t.synthetic,
                 )
-                for t in targets
-            )
-        )
+            except ProbeError:
+                errors += 1  # no await between read and write: safe under asyncio
+                return []
+
+        results = await asyncio.gather(*(_one(t) for t in targets))
+        # Scanner is frozen; record the count once via the standard escape hatch.
+        object.__setattr__(self, "unreachable", errors)
         findings = [f for group in results for f in group]
         findings.sort(key=lambda f: (int(f.severity), int(f.confidence_tier)), reverse=True)
         return findings
