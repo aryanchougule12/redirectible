@@ -9,7 +9,7 @@ from .bundle import (
     write_finding_bundle,
     write_report,
 )
-from .console import render_summary, summary_table
+from .console import recon_table, render_recon, render_summary, summary_table
 from .poc import render_poc
 from .sarif import SARIF_VERSION, to_sarif
 
@@ -18,7 +18,9 @@ __all__ = [
     "BundlePaths",
     "ReportPaths",
     "bundle_dirname",
+    "recon_table",
     "render_poc",
+    "render_recon",
     "render_summary",
     "summary_table",
     "to_sarif",

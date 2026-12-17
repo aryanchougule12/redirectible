@@ -267,6 +267,90 @@ VALIDATOR_ENDPOINTS: tuple[tuple[str, str, str], ...] = (
 )
 
 
+# --- recon surface: linkable pages, robots.txt, sitemap.xml, a served .js ---
+
+#: The host the recon lab presents itself as (used in absolute sitemap URLs and
+#: the off-host decoy). Recon tests lock scope to this host.
+RECON_HOST = "trusted.com"
+
+#: An off-host link planted in a crawlable page and the sitemap. A correct
+#: crawler/sitemap source must NEVER fetch or emit it.
+OFFHOST_DECOY = "https://evil.example/phish?next=https://trusted.com/home"
+
+_INDEX_HTML = f"""<!doctype html><html><head>
+<title>recon lab</title><script src="/static/app.js"></script></head><body>
+<h1>recon lab</h1>
+<a href="/vuln/startswith?next=https://{RECON_HOST}/home">home redirect</a>
+<a href="/vuln/substring?url=/account">account</a>
+<a href="/vuln/denylist_protocol?redirect_uri=/oauth/callback">oauth callback</a>
+<a href="/vuln/sink_authed?next=/members">members area</a>
+<a href="{OFFHOST_DECOY}">partner (off-host)</a>
+<a href="/pages/more">more pages</a>
+<form action="/vuln/sink_location" method="get"><input name="next"></form>
+</body></html>"""
+
+_MORE_HTML = f"""<!doctype html><html><head><title>more</title></head><body>
+<a href="/vuln/netloc_endswith?return=/deep">deep redirect</a>
+<a href="/vuln/regex_subdomain?redirect=/sub">subdomain redirect</a>
+<a href="{OFFHOST_DECOY}">off-host again</a>
+</body></html>"""
+
+_ROBOTS_TXT = f"""User-agent: *
+Disallow: /vuln/sink_authed
+Sitemap: https://{RECON_HOST}/sitemap.xml
+"""
+
+_SITEMAP_XML = f"""<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url><loc>https://{RECON_HOST}/vuln/startswith?next=/a</loc></url>
+  <url><loc>https://{RECON_HOST}/vuln/decode_once?continue=/b</loc></url>
+  <url><loc>https://{RECON_HOST}/vuln/denylist_http_prefix?RelayState=/c</loc></url>
+  <url><loc>{OFFHOST_DECOY}</loc></url>
+</urlset>
+"""
+
+# A script that references redirect endpoints through client-side nav sinks.
+_APP_JS = """// recon lab client script
+function go(p){ location.href = "/vuln/sink_js?callback=" + encodeURIComponent(p); }
+function pop(){ window.open("/vuln/startswith?next=/popup"); }
+var ext = "https://trusted.com/vuln/sink_meta?dest=/x";
+document.getElementById('x').addEventListener('click', function(){
+  window.location.assign("/vuln/substring?url=/js-assign");
+  location.replace("https://evil.example/leak?next=/stolen");
+});
+"""
+
+
+def _register_recon(app: FastAPI) -> None:
+    """Crawlable pages, robots.txt, sitemap.xml and a served script for recon tests."""
+
+    async def index(request: Request) -> Response:
+        return HTMLResponse(_INDEX_HTML)
+
+    async def more(request: Request) -> Response:
+        return HTMLResponse(_MORE_HTML)
+
+    async def robots(request: Request) -> Response:
+        return PlainTextResponse(_ROBOTS_TXT)
+
+    async def sitemap(request: Request) -> Response:
+        return Response(_SITEMAP_XML, media_type="application/xml")
+
+    async def app_js(request: Request) -> Response:
+        return Response(_APP_JS, media_type="application/javascript")
+
+    routes = [
+        ("/", index),
+        ("/pages/more", more),
+        ("/robots.txt", robots),
+        ("/sitemap.xml", sitemap),
+        ("/static/app.js", app_js),
+    ]
+    for path, handler in routes:
+        name = f"recon_{path.strip('/') or 'index'}"
+        app.add_api_route(path, handler, methods=["GET"], name=name)
+
+
 def create_app() -> FastAPI:
     """Build the ground-truth lab application."""
     app = FastAPI(title="redirectible ground-truth lab", docs_url=None, redoc_url=None)
@@ -274,6 +358,7 @@ def create_app() -> FastAPI:
         _add_validator_endpoint(app, path, param, validator)
     _register_sinks(app)
     _register_safe(app)
+    _register_recon(app)
     return app
 
 

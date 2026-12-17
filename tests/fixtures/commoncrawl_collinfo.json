@@ -1,0 +1,4 @@
+[
+  {"id": "CC-MAIN-2025-05", "name": "January 2025 Index", "timegate": "https://index.commoncrawl.org/CC-MAIN-2025-05/", "cdx-api": "https://index.commoncrawl.org/CC-MAIN-2025-05-index"},
+  {"id": "CC-MAIN-2024-51", "name": "December 2024 Index", "timegate": "https://index.commoncrawl.org/CC-MAIN-2024-51/", "cdx-api": "https://index.commoncrawl.org/CC-MAIN-2024-51-index"}
+]

@@ -1,0 +1,10 @@
+{
+  "url_list": [
+    {"url": "https://bbc.com/go?url=/next", "domain": "bbc.com", "hostname": "bbc.com"},
+    {"url": "https://m.bbc.com/redir?dest=/m", "domain": "m.bbc.com", "hostname": "m.bbc.com"},
+    {"url": "https://notbbc.com/?a=1", "domain": "notbbc.com", "hostname": "notbbc.com"}
+  ],
+  "has_next": false,
+  "full_size": 3,
+  "actual_size": 3
+}

@@ -200,3 +200,65 @@ def test_bench_regression_gate_fails(runner: CliRunner, tmp_path: Path) -> None:
     )
     assert res.exit_code == 1
     assert "REGRESSION" in res.stdout
+
+
+# --- hunt --------------------------------------------------------------------
+
+
+def test_select_sources_default_is_all() -> None:
+    assert cli._select_sources(None, passive_only=False) == list(cli._ALL_SOURCES)
+
+
+def test_select_sources_passive_only() -> None:
+    got = cli._select_sources(None, passive_only=True)
+    assert got == ["w", "cc", "urlscan", "otx"]
+
+
+def test_select_sources_explicit_subset_keeps_stable_order() -> None:
+    got = cli._select_sources("js,crawl,w", passive_only=False)
+    assert got == ["w", "crawl", "js"]
+
+
+def test_select_sources_passive_only_narrows_explicit_subset() -> None:
+    got = cli._select_sources("w,crawl,sitemap,otx", passive_only=True)
+    assert got == ["w", "otx"]
+
+
+def test_select_sources_unknown_raises() -> None:
+    import typer
+
+    with pytest.raises(typer.BadParameter):
+        cli._select_sources("w,bogus", passive_only=False)
+
+
+def test_hunt_runs_against_lab_active_sources(
+    runner: CliRunner, lab_target: _CountingTarget, tmp_path: Path
+) -> None:
+    res = runner.invoke(
+        cli.app,
+        [
+            "hunt",
+            "trusted.com",
+            "--sources",
+            "crawl,sitemap,js",
+            "--authorized",
+            "--rate",
+            "0",
+            "--out",
+            str(tmp_path / "hunt"),
+        ],
+    )
+    assert res.exit_code == 0, res.stdout
+    assert "recon" in res.stdout.lower()
+    assert "candidate" in res.stdout.lower()
+    assert (tmp_path / "hunt").is_dir()
+
+
+def test_hunt_unknown_source_is_rejected(
+    runner: CliRunner, lab_target: _CountingTarget, tmp_path: Path
+) -> None:
+    res = runner.invoke(
+        cli.app,
+        ["hunt", "trusted.com", "--sources", "nope", "--authorized", "--rate", "0"],
+    )
+    assert res.exit_code != 0

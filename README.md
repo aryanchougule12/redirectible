@@ -193,6 +193,7 @@ cat report/findings/*/poc.md
 
 | Command | What it does |
 | --- | --- |
+| `redirectible hunt <domain>` | Discover a host's URLs (passive + active), filter to redirect candidates, scan them. |
 | `redirectible scan <url>` | Discover params, probe, climb the ladder, write a report. |
 | `redirectible verify <url> --param P --payload X` | Run one payload and print its tier. |
 | `redirectible canary serve [--port]` | Run the out-of-band canary sink. |
@@ -204,6 +205,47 @@ Key `scan` options: `--param/-p` (repeatable; default = discovery),
 `--scope FILE`, `--rate` (req/s per host), `--concurrency`, `--canary local|URL`,
 `--browser/--no-browser`, `--trusted-base ORIGIN`, `--include-unscored`,
 `--max-candidates`, `--authorized`, `--out`.
+
+## Hunt / recon mode
+
+`redirectible hunt <domain>` turns a host into findings in one command: it
+resolves and **locks scope**, discovers URLs from several sources, filters them
+to redirect candidates, and runs the existing scan engine over the result — one
+consolidated report.
+
+- **Scope lock first.** A bare apex (`bbc.com`) locks to the apex only; add
+  `--include-subdomains` for `*.bbc.com`. A subdomain (`account.bbc.com`) is
+  always locked to that host alone. Matching is public-suffix-aware, so
+  `evil-bbc.com` and `bbc.com.evil.com` are rejected, not fooled by a substring.
+  **Every URL from every source must pass this gate before anything is tested**,
+  and the scope-locked fetcher is a second backstop on every request.
+- **Sources** (toggle with `--sources w,cc,urlscan,otx,crawl,sitemap,js`):
+  passive archives — Wayback (`w`), Common Crawl (`cc`), urlscan (`urlscan`),
+  OTX (`otx`); active — on-host crawl (`crawl`, depth-limited, robots-aware),
+  `sitemap`, and JS mining (`js`). `--passive-only` skips anything that touches
+  the target.
+- **Candidate filter + dedup.** Keeps URLs with a redirect-ish parameter or a
+  URL-shaped value, floats auth/SSO endpoints and params (`redirect_uri`,
+  `RelayState`, `/login`, `/oauth`, …) to the top, and collapses near-duplicate
+  templates (`?next=1/2/3` → one; `/u/1/redir`, `/u/2/redir` → one).
+
+```bash
+# against the bundled lab (served on trusted.com via the in-process fetcher):
+redirectible hunt example.com --sources crawl,sitemap,js --authorized
+```
+
+Key `hunt` options: `--include-subdomains`, `--passive-only`,
+`--sources`, `--depth`, `--max-urls`, `--rate`, `--concurrency`,
+`--canary local|URL`, `--scope FILE`, `--max-candidates`, `--authorized`,
+`--out`.
+
+> **Passive sources need network the build sandbox lacks.** Wayback, Common
+> Crawl, urlscan and OTX live on hosts outside the CI allowlist, so they are
+> validated here against `respx` mocks over recorded-shape fixtures
+> (`tests/fixtures/`), not live calls. The end-to-end hunt (discover → filter →
+> scan → confirmed findings) is demonstrated **entirely offline against the
+> local lab** (`tests/test_hunt_e2e.py`). Point `hunt` at a real in-scope host
+> to use the passive sources for real.
 
 ## Honest limitations
 
@@ -217,12 +259,15 @@ Key `scan` options: `--param/-p` (repeatable; default = discovery),
 - The disagreement score is a **count of fooled validators**, not a
   prevalence-weighted estimate of real-world frameworks — it ranks likelihood,
   it does not claim a base rate.
+- **Passive hunt sources aren't exercised live in CI** — they need network the
+  sandbox lacks, so they're fixture-tested (see the hunt-mode note above).
+- The JS miner and the crawler's link extraction are **regex over HTML/JS**,
+  not a real DOM; a script that builds URLs dynamically can hide them.
 
 ## Roadmap
 
-- **Recon / hunt mode** — passive parameter discovery from crawl data and
-  archives feeding the existing discovery provider seam.
-- **Streaming pipeline** — scan URLs from stdin at scale with backpressure.
+- **Streaming pipeline** — scan URLs from stdin / a live hunt at scale with
+  backpressure (hunt mode today is a batch pass).
 
 ## Documentation
 

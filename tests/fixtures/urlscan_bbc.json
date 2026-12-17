@@ -1,0 +1,9 @@
+{
+  "results": [
+    {"page": {"url": "https://bbc.com/account?returnTo=/home", "domain": "bbc.com"}, "sort": [1736500000000, "abc"]},
+    {"page": {"url": "https://id.bbc.com/oauth?redirect_uri=/cb", "domain": "id.bbc.com"}, "sort": [1736400000000, "def"]},
+    {"page": {"url": "https://evil-bbc.com/?x=1", "domain": "evil-bbc.com"}, "sort": [1736300000000, "ghi"]}
+  ],
+  "has_more": false,
+  "total": 3
+}

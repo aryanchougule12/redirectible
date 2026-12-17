@@ -57,6 +57,48 @@ def test_from_target_locks_to_target_host() -> None:
     assert not scope.allows("http://evil.test/")
 
 
+def test_resolve_apex_without_flag_is_apex_only() -> None:
+    scope = Scope.resolve("bbc.com")
+    assert scope.allows("https://bbc.com/x")
+    assert not scope.allows("https://account.bbc.com/x")  # no subdomains by default
+
+
+def test_resolve_apex_with_flag_includes_subdomains() -> None:
+    scope = Scope.resolve("bbc.com", include_subdomains=True)
+    assert scope.allows("https://bbc.com/x")  # apex
+    assert scope.allows("https://account.bbc.com/x")  # subdomain
+    assert scope.allows("https://a.b.bbc.com/x")  # nested
+    assert not scope.allows("https://bbc.com.evil.com/x")
+    assert not scope.allows("https://evil-bbc.com/x")
+
+
+def test_resolve_subdomain_is_always_locked() -> None:
+    # A subdomain target never widens to siblings, flag or not.
+    for flag in (False, True):
+        scope = Scope.resolve("account.bbc.com", include_subdomains=flag)
+        assert scope.allows("https://account.bbc.com/x")
+        assert not scope.allows("https://www.bbc.com/x")
+        assert not scope.allows("https://bbc.com/x")
+
+
+def test_resolve_accepts_scheme_and_schemeless_and_psl_apex() -> None:
+    # Input with or without scheme resolves the same.
+    assert Scope.resolve("https://bbc.com/path").allows("https://bbc.com/")
+    assert Scope.resolve("bbc.com").allows("https://bbc.com/")
+    # A multi-label public suffix: bbc.co.uk is an apex, not a subdomain.
+    scope = Scope.resolve("bbc.co.uk", include_subdomains=True)
+    assert scope.allows("https://bbc.co.uk/")
+    assert scope.allows("https://news.bbc.co.uk/")
+    assert not scope.allows("https://bbc.co.uk.evil.com/")
+
+
+def test_resolve_rejects_lookalikes_apex_only() -> None:
+    scope = Scope.resolve("bbc.com")
+    assert not scope.allows("https://bbc.com.evil.com/")
+    assert not scope.allows("https://evil-bbc.com/")
+    assert not scope.allows("https://notbbc.com/")
+
+
 def test_from_file_parses_and_rejects_empty(tmp_path: Path) -> None:
     f = tmp_path / "scope.txt"
     f.write_text("# comment\nexample.com\n*.foo.com\n\n")
