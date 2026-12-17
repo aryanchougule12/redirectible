@@ -60,7 +60,7 @@ def test_auth_params_float_to_top() -> None:
     got = select_candidates(urls)
     assert got[0].priority is CandidatePriority.AUTH
     assert got[1].priority is CandidatePriority.AUTH
-    top_params = {got[0].param.lower(), got[1].param.lower()}
+    top_params = {(got[0].param or "").lower(), (got[1].param or "").lower()}
     assert top_params == {"redirect_uri", "relaystate"}
 
 
@@ -91,5 +91,5 @@ def test_encoded_values_detected() -> None:
 
 def test_two_params_on_one_url_yield_two_candidates() -> None:
     got = select_candidates(["https://x.test/go?next=/a&redirect_uri=/cb"])
-    params = sorted(c.param for c in got)
+    params = sorted((c.param or "") for c in got)
     assert params == ["next", "redirect_uri"]
