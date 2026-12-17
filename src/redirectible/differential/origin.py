@@ -36,13 +36,77 @@ _IDNA_DOTS = {"\u3002": ".", "\uff0e": ".", "\uff61": "."}
 _EXTRACT = tldextract.TLDExtract(suffix_list_urls=())
 
 
+def _parse_ipv4_number(part: str) -> int | None:
+    """Parse one IPv4 part per WHATWG: 0x -> hex, 0 -> octal, else decimal.
+
+    Returns ``None`` when the part is not a valid number in its radix, which
+    marks the whole host as a domain rather than an IPv4 literal. ASCII-only:
+    a Unicode digit is never treated as a number.
+    """
+    if part == "":
+        return None
+    if len(part) >= 2 and part[0] == "0" and part[1] in ("x", "X"):
+        body = part[2:]
+        if body == "":
+            return 0
+        if not all(c in "0123456789abcdefABCDEF" for c in body):
+            return None
+        return int(body, 16)
+    if len(part) >= 2 and part[0] == "0":
+        body = part[1:]
+        if not all(c in "01234567" for c in body):
+            return None
+        return int(body, 8)
+    if not all(c in "0123456789" for c in part):
+        return None
+    return int(part)
+
+
+def _canonical_ipv4(host: str) -> str | None:
+    """Canonicalize an alternate IPv4 literal to dotted-decimal, else ``None``.
+
+    Browsers parse ``http://0xC0000201/``, ``http://3221225985/`` and
+    ``http://0300.0.0.1/`` all as ``192.0.2.1``; a string validator that string-
+    matches the dotted form misses these. This follows the WHATWG IPv4 parser:
+    1-4 ``.``-separated parts, each decimal/octal/hex, all but the last < 256 and
+    the last within the bits it must fill. Anything with a non-numeric label
+    (a real domain) returns ``None`` and is left untouched. IPv6 and bracketed
+    literals are out of scope here (handled before normalisation).
+    """
+    if ":" in host or "[" in host or "]" in host:
+        return None
+    parts = host.split(".")
+    if parts and parts[-1] == "":  # one trailing dot, already stripped upstream
+        parts = parts[:-1]
+    if not 1 <= len(parts) <= 4:
+        return None
+    numbers: list[int] = []
+    for part in parts:
+        value = _parse_ipv4_number(part)
+        if value is None:
+            return None
+        numbers.append(value)
+    if any(n > 255 for n in numbers[:-1]):
+        return None
+    last = numbers[-1]
+    if last >= 256 ** (4 - (len(numbers) - 1)):
+        return None
+    address = last
+    for index, number in enumerate(numbers[:-1]):
+        address += number * 256 ** (3 - index)
+    if address > 0xFFFFFFFF:
+        return None
+    return ".".join(str((address >> (8 * shift)) & 0xFF) for shift in (3, 2, 1, 0))
+
+
 def normalize_host(host: str) -> str:
     """Return a canonical, comparable form of *host*.
 
     Lower-cases, strips a trailing dot, maps Unicode full-stop variants to
-    ``.``, and IDNA/punycode-encodes so that homoglyph and internationalised
-    hosts compare on equal footing. Never raises: on any encoding failure it
-    falls back to the lower-cased input.
+    ``.``, canonicalizes alternate IPv4 literals (decimal-dword, octal, hex) to
+    dotted-decimal, and IDNA/punycode-encodes so that homoglyph and
+    internationalised hosts compare on equal footing. Never raises: on any
+    encoding failure it falls back to the lower-cased input.
     """
     h = host
     for unicode_dot, ascii_dot in _IDNA_DOTS.items():
@@ -50,6 +114,9 @@ def normalize_host(host: str) -> str:
     h = h.strip().rstrip(".").lower()
     if not h:
         return h
+    ipv4 = _canonical_ipv4(h)
+    if ipv4 is not None:
+        return ipv4
     try:
         return h.encode("idna").decode("ascii")
     except (UnicodeError, ValueError):

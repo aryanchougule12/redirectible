@@ -75,3 +75,22 @@ def test_relative_path_stays_on_base() -> None:
 
 def test_empty_returns_none() -> None:
     assert resolve_origin("   \t\n", BASE) is None
+
+
+def test_percent_encoded_unicode_dot_host_normalizes_to_canary() -> None:
+    # A percent-encoded ideographic full stop in the host (how a server carries
+    # it in a latin-1 Location header) is decoded, then IDNA-normalised to ".".
+    o = resolve_origin("https://trusted.com@evil%E3%80%82example/x", BASE)
+    assert o is not None and o.host == "evil.example"
+
+
+def test_ipv4_literal_forms_resolve_to_dotted_ip() -> None:
+    assert resolve_origin("https://3221225985/x", BASE).host == "192.0.2.1"  # type: ignore[union-attr]
+    assert resolve_origin("https://0xC0000201/x", BASE).host == "192.0.2.1"  # type: ignore[union-attr]
+
+
+def test_percent_encoded_delimiter_in_host_is_rejected() -> None:
+    # %40 (-> "@") and %2f (-> "/") decode to forbidden host chars: not a real
+    # navigation, so no crossing. This guards the decode from opening a bypass.
+    assert resolve_origin("https://trusted.com%40evil.example/x", BASE) is None
+    assert resolve_origin("https://evil.example%2f.trusted.com/x", BASE) is None

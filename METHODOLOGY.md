@@ -32,6 +32,9 @@ value as same-site?". Represented in the lab and the engine:
 - `denylist_double_slash` / `denylist_scheme_separator` /
   `denylist_scheme_and_slashes` — blocklists that try to forbid `//`, `://`,
   or a scheme prefix.
+- `numeric_or_trusted_host` — allows the trusted host or an all-digit host it
+  treats as an "internal id"; a decimal-dword IPv4 (`3221225985`) slips through
+  and the browser reads it as a public IP.
 
 For contrast the panel also includes idioms that are *correct*
 (`urlparse_netloc_eq` exact equality, an exact-origin allowlist, a signed
@@ -42,7 +45,13 @@ target), which must reject every payload — these back the lab's safe endpoints
 The navigator resolves a value the way a browser would: it folds backslashes to
 slashes, honours userinfo (`user@host`), treats `//host` as scheme-relative,
 decodes where a browser decodes, and reports the **final origin** the user would
-land on. This is the ground truth a finding is measured against.
+land on. Host parsing follows WHATWG: the authority is split on *raw*
+delimiters, then the host alone is percent-decoded (so `%40` is never a userinfo
+`@`), Unicode full-stop variants (U+3002/U+FF0E/U+FF61) are mapped to `.`, and
+alternate IPv4 literals (decimal-dword, octal, hex) are canonicalized to
+dotted-decimal before comparison. A host that decodes to a forbidden code point
+(`@`, `/`, NUL, a control byte) is unnavigable and never counts as crossing.
+This is the ground truth a finding is measured against.
 
 ### Disagreement scoring
 
@@ -66,6 +75,10 @@ target specific parser gaps, including:
 - malformed scheme — `https:/evil.example`, `https:\evil.example`
 - encoded separators — `https:%2f%2ftrusted.com@evil.example`
 - substring injection — `https://evil.example/trusted.com`
+- IPv4 literals — `https://3221225985`, `https://0xC0000201` (browser
+  canonicalizes the alternate encoding to the canary IP `192.0.2.1`)
+- Unicode host normalization — `https://trusted.com@evil。example` (the U+3002
+  full stop normalizes via IDNA back to the ASCII canary host)
 - dangerous schemes — `javascript:` / `data:` (escalate to XSS when a client-side sink executes them)
 
 Each primitive is parameterised by the trusted base and the attacker (canary)
@@ -159,10 +172,10 @@ must acknowledge authorized use.
 ## 6. How the benchmark is computed
 
 `redirectible bench` (code in `src/redirectible/benchmark.py`) reads the lab
-manifest as ground truth and runs the full engine against all 34 endpoints with
+manifest as ground truth and runs the full engine against all 38 endpoints with
 the local (in-process) canary and no browser. It then computes:
 
-- **Recall** = confirmed (L2+) vulnerable endpoints / total vulnerable (21).
+- **Recall** = confirmed (L2+) vulnerable endpoints / total vulnerable (23).
 - **False positives** = confirmed findings on any `/safe/` endpoint (must be 0).
   The harness also tracks findings of *any* tier on safe endpoints as a stricter
   tripwire, and fails loudly if either is non-zero.

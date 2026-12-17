@@ -490,3 +490,67 @@ endpoint silent.
 
 Gate: ruff clean · mypy --strict 76 files · 310 pytest · bench 19/21=90%, FP0,
 exit 0.
+
+## Expansion Part 3 — wider payload families (IP literals + Unicode host)
+
+Two parser gaps that the grammar already *mutated* but the resolver couldn't
+*resolve* to the canary, so they were never confirmable:
+
+1. **IPv4 literals.** `differential/origin.py` gained `_canonical_ipv4` (WHATWG
+   parser: 1–4 dot-parts, each decimal/octal/hex, all-but-last < 256, last
+   within its bits) + `_parse_ipv4_number`, called inside `normalize_host`
+   after the Unicode-dot map, before IDNA. `0xC0000201`, `3221225985`,
+   `0300.0.0.1`, `0xc0.0x00.0x02.0x01` → `192.0.2.1`; real domains
+   (`trusted.com`, `123.trusted.com`) and out-of-range (`256.0.0.1`,
+   `999.999.999.999`) untouched → no false canonicalization.
+2. **Unicode host normalization reached the canary end-to-end only after the
+   resolver percent-decoded the host.** `normalize_host` already mapped U+3002
+   etc. → `.`, but the browser resolver built `Origin` from the *raw* (still
+   percent-encoded) host, so a header-safe `evil%E3%80%82example` never got
+   there. `browser.py` now `_decode_host` (percent-decode AFTER the raw
+   authority split, so `%40`/`%2f` are not userinfo/path delimiters) at both
+   candidate `Origin` sites; `_host_is_navigable` checks the already-decoded
+   host. Encoded delimiters (`%40`→`@`, `%2f`→`/`) still decode to forbidden
+   chars → unnavigable → no new crossing (pinned in `test_browser.py`).
+
+Lab-header fix (the bug that surfaced it): a raw U+3002 in a `Location` /
+`refresh` header crashes Starlette (latin-1). `lab/app._redirect` and the
+`sink_refresh` header now percent-encode non-ASCII via `quote(…, safe=0x21–0x7E)`
+— exactly what a conforming server emits and the browser then percent-decodes.
+ASCII payloads and existing `%xx` escapes pass through unchanged.
+
+Confirmable shapes: `engine/canary_payload.py` appends a 7th host shape
+(`{trusted}@{canary_idna}/{nonce}`, U+3002) and, when a `canary_ip` is supplied,
+two `_IP_SHAPES` (dword + hex) — appended *after* the host shapes so shape
+indices stay stable for `_double_confirm` re-minting. `canary_ip` is threaded
+`nonce_payloads → scanner → verify → _reaches_canary` (matches
+`normalize_host(canary_ip)`) and `benchmark`. L1/L3 also accept the canary IP;
+L4 is path-based (canary sink routes by `/<nonce>`), so IP/Unicode bypasses that
+land on a clean `/<nonce>` confirm out-of-band.
+
+New lab endpoints (both confirm L4, each turned *only* by its family):
+`/vuln/ip_numeric` (panel validator `numeric_or_trusted_host`: allows all-digit
+host; dword `3221225985` → `192.0.2.1`; dotted/hex forms rejected, so only the
+dword shape fires) and `/vuln/unicode_denylist` (bespoke: ASCII-substring
+denylist of the known-bad host, rejects numeric/IP hosts up front, so only the
+U+3002 homoglyph slips past). Hardened counterparts `/safe/ip_canonical`
+(canonicalizes the IPv4 literal before the allowlist) and `/safe/unicode_idna`
+(IDNA-normalizes the host before the allowlist) — both silent.
+
+Benchmark baseline raised (recall legitimately rose): **19/21 → 21/23 (91%)**,
+FP 0, safe findings 0, precision 100%. The two non-confirmed vuln remain the
+client-side JS sinks (`sink_dangerous` L0, `sink_js` L1). CI `--min-recall`
+0.9 → 0.91. `tests/test_benchmark.py` baseline + counts (38/23/15,
+vuln_confirmed 21), `tests/test_engine.py` `_scanner` now passes `canary_ip` +
+`EXPECTED_TIER` for the 2 new paths, `tests/test_validators.py` panel count
+10 → 11 + a `numeric_or_trusted_host` unit test, `tests/test_origin.py` IPv4
+canonicalization tests, `tests/test_browser.py` percent-decode + IP-literal +
+forbidden-delimiter tests.
+
+Honesty check: the grammar's Part-3 families (`ip_encodings`, `idn_unicode`,
+`encoding_layers`, `control_whitespace` incl. `%0a`/`%0d`) were already wired —
+Part 3 made two of them *confirmable* and measured, it did not invent new
+mutators. Nothing is claimed "confirmed" that the canary didn't observe.
+
+Gate: ruff clean · mypy --strict 76 files · 324 pytest · bench 21/23=91%, FP0,
+exit 0.

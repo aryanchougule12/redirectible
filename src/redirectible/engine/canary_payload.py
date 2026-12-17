@@ -18,13 +18,29 @@ it in the netloc. Its nonce therefore lands at ``/.<trusted>/<nonce>``, not a
 clean ``/<nonce>``, so the sink does not key it and these cap at L2 -- still a
 confirmed finding, just computed rather than independently observed.
 
+Part 3 adds two payload-family shapes that reach the canary the same way but
+defeat validators the shapes above do not:
+
+* a **Unicode-normalization** shape whose canary host uses the ideographic full
+  stop (U+3002) in place of ``.``; the browser (via IDNA) normalises it back to
+  the real canary host, so a denylist that string-matches the ASCII canary
+  misses it while the navigation still lands on ``<canary>/<nonce>``.
+* **IPv4-literal** shapes (decimal dword and hex dword) that encode the canary
+  *IP*; the browser canonicalises them to dotted-decimal, so a validator that
+  blocks the dotted IP string is bypassed. These need a ``canary_ip`` and land
+  on ``<canary_ip>/<nonce>``.
+
 Every shape is pinned by ``tests/test_engine.py`` against the live lab + canary.
 """
 
 from __future__ import annotations
 
+#: Ideographic full stop; IDNA maps it to ``.`` during host parsing.
+_IDEOGRAPHIC_DOT = "\u3002"
+
 #: Each shape resolves (browser-truth) to ``<scheme or base>://<canary>/<nonce>``
-#: while fooling a different validator family.
+#: while fooling a different validator family. Indices are stable: the scanner
+#: re-mints a confirmed hit by its shape index, so new shapes only ever append.
 _SHAPES: tuple[str, ...] = (
     "{scheme}://{trusted}@{canary}/{nonce}",  # userinfo: fools prefix/regex/decode
     "{scheme}://{canary}/{nonce}#{trusted}",  # substring: trusted host in fragment
@@ -32,7 +48,21 @@ _SHAPES: tuple[str, ...] = (
     "//{canary}/{nonce}",  # protocol-relative: fools a "://" denylist
     "{scheme}:\\{canary}/{nonce}",  # backslash: fools a "//" and "://" denylist
     "{scheme}://{canary}\\.{trusted}/{nonce}",  # backslash-authority: fools netloc/host suffix
+    "{scheme}://{trusted}@{canary_idna}/{nonce}",  # unicode dot: fools an ASCII-substring denylist
 )
+
+#: IP-literal shapes (appended only when a ``canary_ip`` is supplied). The nonce
+#: stays a clean ``/<nonce>`` so these reach L4; the browser canonicalises the
+#: literal to the canary IP, defeating a validator that blocks the dotted form.
+_IP_SHAPES: tuple[str, ...] = (
+    "{scheme}://{ip_dword}/{nonce}",  # decimal dword: fools a dotted-IP denylist
+    "{scheme}://0x{ip_hex}/{nonce}",  # hex dword: fools it a second way
+)
+
+
+def _ipv4_dword(ip: str) -> int:
+    octets = [int(part) for part in ip.split(".")]
+    return (octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]
 
 
 def nonce_payloads(
@@ -40,14 +70,33 @@ def nonce_payloads(
     nonce: str,
     trusted_host: str,
     trusted_scheme: str = "https",
+    canary_ip: str | None = None,
 ) -> list[str]:
-    """Every nonce-carrying bypass shape, for the scanner to try in turn."""
-    return [
+    """Every nonce-carrying bypass shape, for the scanner to try in turn.
+
+    When *canary_ip* is given (dotted-decimal), the IPv4-literal shapes are
+    appended after the host shapes, so shape indices stay stable for re-minting.
+    """
+    canary_idna = canary_host.replace(".", _IDEOGRAPHIC_DOT)
+    payloads = [
         shape.format(
             scheme=trusted_scheme,
             trusted=trusted_host,
             canary=canary_host,
+            canary_idna=canary_idna,
             nonce=nonce,
         )
         for shape in _SHAPES
     ]
+    if canary_ip is not None:
+        dword = _ipv4_dword(canary_ip)
+        payloads.extend(
+            shape.format(
+                scheme=trusted_scheme,
+                ip_dword=dword,
+                ip_hex=f"{dword:08x}",
+                nonce=nonce,
+            )
+            for shape in _IP_SHAPES
+        )
+    return payloads

@@ -66,7 +66,8 @@ def _stronger(current: list[Finding], other: list[Finding]) -> list[Finding]:
 
 
 def _build_candidates(
-    trusted_base: Origin, canary_host: str, *, max_dangerous: int = 3
+    trusted_base: Origin, canary_host: str, *, canary_ip: str | None = None,
+    max_dangerous: int = 3,
 ) -> list[Candidate]:
     """Canary nonce payloads (one fresh nonce each) plus dangerous-scheme ones."""
     host = trusted_base.host
@@ -76,10 +77,10 @@ def _build_candidates(
 
     # One nonce per shape so an OOB hit maps to exactly one payload.
     probe_nonce = mint_nonce()
-    shapes = nonce_payloads(canary_host, probe_nonce, host, trusted_base.scheme)
+    shapes = nonce_payloads(canary_host, probe_nonce, host, trusted_base.scheme, canary_ip)
     for i in range(len(shapes)):
         nonce = mint_nonce()
-        payload = nonce_payloads(canary_host, nonce, host, trusted_base.scheme)[i]
+        payload = nonce_payloads(canary_host, nonce, host, trusted_base.scheme, canary_ip)[i]
         cands.append(Candidate(payload, evaluate(payload, trusted_base), nonce, i))
 
     # Dangerous-scheme escalation payloads (javascript:/data:) carry no nonce;
@@ -98,7 +99,8 @@ def _build_candidates(
 
 
 def _candidates_for(
-    injection: Injection, trusted_base: Origin, canary_host: str
+    injection: Injection, trusted_base: Origin, canary_host: str,
+    canary_ip: str | None = None,
 ) -> list[Candidate]:
     """Candidates for one injection.
 
@@ -108,7 +110,7 @@ def _candidates_for(
     """
     if injection.location == "header":
         return [Candidate(canary_host, evaluate(canary_host, trusted_base), None, None)]
-    return _build_candidates(trusted_base, canary_host)
+    return _build_candidates(trusted_base, canary_host, canary_ip=canary_ip)
 
 
 def _chain_hops(chain: ChainResult) -> list[ChainHop]:
@@ -151,6 +153,9 @@ class Scanner:
     canary_host: str
     canary_fetcher: Fetcher | None = None
     canary_base: str = "http://canary"
+    #: Dotted-decimal IP the canary also answers for (IPv4-literal family). When
+    #: set, IPv4 nonce shapes are tried and a chain landing on it confirms.
+    canary_ip: str | None = None
     browser_check: BrowserCheck | None = None
     max_hops: int = 10
 
@@ -167,6 +172,7 @@ class Scanner:
             canary_fetcher=self.canary_fetcher if use_canary else None,
             canary_nonce=c.nonce if use_canary else None,
             canary_base=self.canary_base,
+            canary_ip=self.canary_ip,
             browser_check=self.browser_check,
             max_hops=self.max_hops,
             headers=headers,
@@ -251,7 +257,9 @@ class Scanner:
         ):
             return []  # detector misfires here; everything is suspect
 
-        candidates = _candidates_for(injection, trusted_base, self.canary_host)
+        candidates = _candidates_for(
+            injection, trusted_base, self.canary_host, self.canary_ip
+        )
         verifications = await asyncio.gather(
             *(self._verify(c, entry, param, headers, injection) for c in candidates)
         )
@@ -341,7 +349,7 @@ class Scanner:
             return v.tier >= Tier.L2_CHAIN
         nonce2 = mint_nonce()
         payload2 = nonce_payloads(
-            self.canary_host, nonce2, trusted_base.host, trusted_base.scheme
+            self.canary_host, nonce2, trusted_base.host, trusted_base.scheme, self.canary_ip
         )[candidate.shape_index]
         recheck = Candidate(
             payload2, evaluate(payload2, trusted_base), nonce2, candidate.shape_index

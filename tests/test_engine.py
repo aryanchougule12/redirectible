@@ -28,7 +28,7 @@ from redirectible.engine.probe import AsgiFetcher, Fetcher, ProbeConfig, ProbeSc
 from redirectible.engine.scanner import Scanner
 from redirectible.engine.verify import BrowserCheck, L3Outcome, Tier, verify
 from redirectible.lab.app import create_app
-from redirectible.lab.manifest import CANARY_HOST, MANIFEST, LabEndpoint
+from redirectible.lab.manifest import CANARY_HOST, CANARY_IP, MANIFEST, LabEndpoint
 
 TRUSTED_BASE = Origin("https", "trusted.com", None)
 LAB_AUTHORITY = "lab.test"
@@ -65,6 +65,11 @@ EXPECTED_TIER: dict[str, Tier] = {
     "/vuln/hpp_last": Tier.L4_OOB_PROVEN,
     "/vuln/array_param": Tier.L4_OOB_PROVEN,
     "/vuln/header_xfh": Tier.L2_CHAIN,
+    # Part 3 payload families. Both carry a full canary nonce payload that lands
+    # on a clean /<nonce> (the IP on the canary IP, the Unicode host on the
+    # canary host), so each is observed out-of-band (L4).
+    "/vuln/ip_numeric": Tier.L4_OOB_PROVEN,
+    "/vuln/unicode_denylist": Tier.L4_OOB_PROVEN,
 }
 
 
@@ -94,6 +99,7 @@ def _scanner(
     return Scanner(
         lab_fetcher=_lab_fetcher(),
         canary_host=CANARY_HOST,
+        canary_ip=CANARY_IP,
         canary_fetcher=canary if canary is not None else _canary_fetcher(),
         browser_check=browser,
     )

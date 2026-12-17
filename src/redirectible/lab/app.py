@@ -15,12 +15,14 @@ attacker host is whatever a payload injects.
 from __future__ import annotations
 
 import json as _json
-from urllib.parse import parse_qs, quote, unquote
+from urllib.parse import parse_qs, quote, unquote, urlparse
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse
 
+from ..differential.origin import _canonical_ipv4, normalize_host
 from ..differential.validators import PANEL, Validator
+from .manifest import CANARY_HOST
 
 TRUSTED_HOST = "trusted.com"
 TRUSTED_SCHEME = "https"
@@ -33,9 +35,19 @@ PARTNER_REDIRECT = "https://partner.example/logout"
 _PANEL_BY_NAME: dict[str, Validator] = {v.name: v for v in PANEL}
 
 
+#: Printable ASCII (minus space) is left verbatim in a Location header; a real
+#: server preserves URL structure and existing percent-escapes untouched.
+_HEADER_SAFE = "".join(chr(c) for c in range(0x21, 0x7F))
+
+
 def _redirect(location: str) -> Response:
-    """A 302 whose Location is the raw value, verbatim (no re-quoting)."""
-    return Response(status_code=302, headers={"location": location})
+    """A 302 reflecting the value verbatim, save for the one thing a real server
+    cannot do: carry a raw non-ASCII byte in a (latin-1) header. Those bytes are
+    percent-encoded as any conforming server would, which is exactly what the
+    browser then percent-decodes while parsing the host. ASCII payloads -- and
+    any percent-escapes already present -- pass through unchanged.
+    """
+    return Response(status_code=302, headers={"location": quote(location, safe=_HEADER_SAFE)})
 
 
 def _rejected() -> Response:
@@ -80,7 +92,8 @@ def _register_sinks(app: FastAPI) -> None:
     async def sink_refresh(request: Request) -> Response:
         value = request.query_params.get("url")
         if value is not None and _allowed_by_startswith(value):
-            return PlainTextResponse("", headers={"refresh": f"0;url={value}"})
+            url = quote(value, safe=_HEADER_SAFE)  # latin-1-safe, as a real server emits
+            return PlainTextResponse("", headers={"refresh": f"0;url={url}"})
         return _rejected()
 
     async def sink_meta(request: Request) -> Response:
@@ -249,6 +262,64 @@ def _register_injection_safe(app: FastAPI) -> None:
 # --- safe: hardened endpoints that must never emit an open redirect ---------
 
 
+def _register_payload_families(app: FastAPI) -> None:
+    """Part 3: endpoints turned only by a specific payload *family*.
+
+    Each pairs a vulnerable idiom with a hardened counterpart that applies the
+    *same* canonicalisation a browser does before deciding, closing the gap.
+    """
+
+    async def unicode_denylist(request: Request) -> Response:
+        # Blocklist a known-bad host as an ASCII substring. A Unicode full stop
+        # (evil。example) is a different byte sequence, so the check misses it;
+        # the browser normalises it (IDNA) back to the real host. Numeric/IP
+        # hosts are rejected up front so only the Unicode family turns this.
+        value = request.query_params.get("url", "")
+        hostname = urlparse(value).hostname or ""
+        if not value.startswith(f"{TRUSTED_SCHEME}://"):
+            return _rejected()
+        if CANARY_HOST in value:
+            return _rejected()
+        if _canonical_ipv4(hostname) is not None or hostname.replace(".", "").isdigit():
+            return _rejected()
+        return _redirect(value)
+
+    async def ip_canonical(request: Request) -> Response:
+        # Hardened: canonicalise an alternate IPv4 literal to dotted-decimal
+        # before the allowlist, so a decimal-dword form can no longer pose as an
+        # internal id.
+        value = request.query_params.get("to", "")
+        hostname = urlparse(value).hostname or ""
+        canon = _canonical_ipv4(hostname)
+        effective = canon if canon is not None else hostname
+        if effective == TRUSTED_HOST and _is_clean(value):
+            return _redirect(value)
+        return _rejected()
+
+    async def unicode_idna(request: Request) -> Response:
+        # Hardened: IDNA-normalise the host (mapping Unicode full stops to ".")
+        # before the allowlist, so a homoglyph host resolves to its real form
+        # and is rejected.
+        value = request.query_params.get("url", "")
+        if not value.startswith(f"{TRUSTED_SCHEME}://"):
+            return _rejected()
+        hostname = urlparse(value).hostname or ""
+        normalized = normalize_host(hostname)
+        if (normalized == TRUSTED_HOST or normalized.endswith(f".{TRUSTED_HOST}")) and _is_clean(
+            value
+        ):
+            return _redirect(value)
+        return _rejected()
+
+    routes = [
+        ("/vuln/unicode_denylist", unicode_denylist),
+        ("/safe/ip_canonical", ip_canonical),
+        ("/safe/unicode_idna", unicode_idna),
+    ]
+    for path, handler in routes:
+        app.add_api_route(path, handler, methods=["GET"], name=path.strip("/").replace("/", "_"))
+
+
 def _is_clean(value: str) -> bool:
     """Reject backslashes, encoded backslashes and whitespace/control bytes.
 
@@ -262,8 +333,6 @@ def _is_clean(value: str) -> bool:
 
 
 def _hardened_host_ok(value: str, *, allow_subdomains: bool) -> bool:
-    from urllib.parse import urlparse
-
     if not _is_clean(value):
         return False
     parsed = urlparse(value)
@@ -363,6 +432,7 @@ VALIDATOR_ENDPOINTS: tuple[tuple[str, str, str], ...] = (
     ("/vuln/denylist_double_slash", "r", "denylist_double_slash"),
     ("/vuln/denylist_protocol", "redirect_uri", "denylist_scheme_separator"),
     ("/vuln/denylist_http_prefix", "RelayState", "denylist_scheme_and_slashes"),
+    ("/vuln/ip_numeric", "to", "numeric_or_trusted_host"),
 )
 
 
@@ -458,6 +528,7 @@ def create_app() -> FastAPI:
     _register_sinks(app)
     _register_injection_endpoints(app)
     _register_injection_safe(app)
+    _register_payload_families(app)
     _register_safe(app)
     _register_recon(app)
     return app

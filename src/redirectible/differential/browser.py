@@ -89,23 +89,38 @@ def _split_host_port(authority: str) -> tuple[str, int | None]:
     return authority, None
 
 
+def _decode_host(host: str) -> str:
+    """Percent-decode a host the way WHATWG host parsing does, before IDNA.
+
+    The authority is split on *raw* delimiters first (so ``%40`` is never a
+    userinfo ``@``), then the host alone is percent-decoded. This is what lets a
+    percent-encoded IDN host (``evil%E3%80%82example`` -> ``evil。example``) reach
+    :func:`~redirectible.differential.origin.normalize_host`, which maps the
+    Unicode full stop to ``.`` -- exactly a browser's path to ``evil.example``.
+    Bracketed IPv6 literals are left verbatim.
+    """
+    if host.startswith("[") and host.endswith("]"):
+        return host
+    return unquote(host)
+
+
 def _host_is_navigable(host: str) -> bool:
     """Whether a browser would accept *host* and actually navigate.
 
-    WHATWG host parsing percent-decodes the host, then fails if it contains a
-    forbidden host code point (NUL, tab/LF/CR, space, ``#/:<>?@[\\]^|``) or any
-    other C0 control. A host that fails to parse means the whole URL is invalid
-    and the browser navigates nowhere, so a payload that smuggles an encoded
-    control or delimiter *into the host* (e.g. ``trusted.com%00.evil``) is not a
-    real redirect and must not count as crossing. Bracketed IPv6 literals use a
-    different grammar and are exempt; an empty host is not navigable.
+    *host* is already percent-decoded (see :func:`_decode_host`). WHATWG host
+    parsing fails if the host contains a forbidden host code point (NUL,
+    tab/LF/CR, space, ``#/:<>?@[\\]^|``) or any other C0 control. A host that
+    fails to parse means the whole URL is invalid and the browser navigates
+    nowhere, so a payload that smuggles an encoded control or delimiter *into
+    the host* (e.g. ``trusted.com%00.evil`` -> ``trusted.com\\x00.evil``) is not
+    a real redirect and must not count as crossing. Bracketed IPv6 literals use
+    a different grammar and are exempt; an empty host is not navigable.
     """
     if host == "":
         return False
     if host.startswith("[") and host.endswith("]"):
         return True
-    decoded = unquote(host)
-    return not any(ch in _FORBIDDEN_HOST_CHARS or ord(ch) < 0x20 for ch in decoded)
+    return not any(ch in _FORBIDDEN_HOST_CHARS or ord(ch) < 0x20 for ch in host)
 
 
 def _special_host_port(rest: str) -> tuple[str, int | None]:
@@ -121,6 +136,7 @@ def _parse_special_rest(scheme: str, rest: str) -> Origin | None:
     Returns ``None`` when the resulting host is one a browser would reject.
     """
     host, port = _special_host_port(rest)
+    host = _decode_host(host)
     if not _host_is_navigable(host):
         return None
     return Origin(scheme, host, port)
@@ -171,6 +187,7 @@ def resolve_origin(raw: str, base: str) -> Origin | None:
         # Scheme-relative: inherit the base scheme, parse a fresh authority.
         authority = _authority_of(candidate.lstrip("/"))
         host, port = _split_host_port(authority)
+        host = _decode_host(host)
         if not _host_is_navigable(host):
             return None
         return Origin(base_origin.scheme, host, port)
