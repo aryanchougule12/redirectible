@@ -86,6 +86,8 @@ class Verification:
     canary_seen: bool = False
     canary_hit: dict[str, Any] | None = None
     final_host: str | None = None
+    browser_final_host: str | None = None
+    browser_divergence: bool = False
     dangerous: bool = False
     notes: str = ""
 
@@ -219,21 +221,23 @@ async def verify(
 
     # --- L3: a real browser navigation (optional, guarded) ----------------
     l3_outcome = L3Outcome.NOT_ATTEMPTED
+    browser_final_host: str | None = None
+    browser_divergence = False
     if browser_check is not None:
         result = await browser_check(payload_url)
         l3_outcome = result.outcome
-        if (
-            result.outcome == L3Outcome.PASSED
-            and result.final_host is not None
-            and (
-                normalize_host(result.final_host) == normalize_host(canary_host)
-                or (
-                    canary_ip is not None
-                    and normalize_host(result.final_host) == normalize_host(canary_ip)
-                )
-            )
-        ):
-            reached[Tier.L3_BROWSER] = True
+        if result.outcome == L3Outcome.PASSED and result.final_host is not None:
+            browser_final_host = normalize_host(result.final_host)
+            # A real browser's landing host versus the chain's computed final
+            # host: a mismatch is a parser-differential signal (the browser
+            # navigated somewhere our static resolution did not predict).
+            if final is not None and browser_final_host != final.host:
+                browser_divergence = True
+            if browser_final_host == normalize_host(canary_host) or (
+                canary_ip is not None
+                and browser_final_host == normalize_host(canary_ip)
+            ):
+                reached[Tier.L3_BROWSER] = True
 
     tier = max((t for t, ok in reached.items() if ok), default=Tier.L0_CANDIDATE)
     if not any(reached.values()):
@@ -250,6 +254,8 @@ async def verify(
         canary_seen=canary_seen,
         canary_hit=canary_hit,
         final_host=final.host if final else None,
+        browser_final_host=browser_final_host,
+        browser_divergence=browser_divergence,
         dangerous=dangerous,
         notes=chain.stop_reason.value,
     )

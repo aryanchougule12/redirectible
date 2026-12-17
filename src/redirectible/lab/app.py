@@ -362,6 +362,36 @@ def _register_oauth(app: FastAPI) -> None:
                       name="safe_oauth_strict")
 
 
+def _register_path_relative(app: FastAPI) -> None:
+    """Part 5: the path-relative backslash browser-engine differential.
+
+    The vulnerable guard is a real-world "relative path only" check: require a
+    leading ``/`` and reject ``//``. It never accounts for ``\\``, so ``/\\host``
+    passes -- and a browser folds the backslash to ``/``, making it ``//host``
+    (scheme-relative, i.e. off-site). The payload lands on a clean ``/<nonce>``,
+    so the canary observes it out of band (L4) with no browser needed. The
+    hardened counterpart adds :func:`_is_clean`, rejecting the backslash the way
+    a browser-faithful canonicaliser would.
+    """
+
+    async def relative_path_backslash(request: Request) -> Response:
+        value = request.query_params.get("next", "")
+        if value.startswith("/") and not value.startswith("//"):
+            return _redirect(value)
+        return _rejected()
+
+    async def relative_path_strict(request: Request) -> Response:
+        value = request.query_params.get("next", "")
+        if value.startswith("/") and not value.startswith("//") and _is_clean(value):
+            return _redirect(value)
+        return _rejected()
+
+    app.add_api_route("/vuln/relative_path_backslash", relative_path_backslash,
+                      methods=["GET"], name="vuln_relative_path_backslash")
+    app.add_api_route("/safe/relative_path_strict", relative_path_strict,
+                      methods=["GET"], name="safe_relative_path_strict")
+
+
 def _is_clean(value: str) -> bool:
     """Reject backslashes, encoded backslashes and whitespace/control bytes.
 
@@ -520,6 +550,17 @@ _SITEMAP_XML = f"""<?xml version="1.0" encoding="UTF-8"?>
 </urlset>
 """
 
+# A page whose client script navigates from an attacker-influenceable DOM
+# source (location.hash / document.URL) with no server-visible URL -- a pure
+# DOM-based redirect. Served UNLISTED (not in the manifest) as a fixture for the
+# Part 5 DOM-sink detector: it is a browser-required candidate, not a
+# header/chain-confirmable redirect, so it must never enter the recall count.
+_DOM_HASH_HTML = """<!doctype html><html><head><title>dom redirect</title></head>
+<body><script>
+location.href = location.hash.slice(1);
+location.replace(document.URL.split('#')[1]);
+</script></body></html>"""
+
 # A script that references redirect endpoints through client-side nav sinks.
 _APP_JS = """// recon lab client script
 function go(p){ location.href = "/vuln/sink_js?callback=" + encodeURIComponent(p); }
@@ -550,12 +591,16 @@ def _register_recon(app: FastAPI) -> None:
     async def app_js(request: Request) -> Response:
         return Response(_APP_JS, media_type="application/javascript")
 
+    async def dom_hash(request: Request) -> Response:
+        return HTMLResponse(_DOM_HASH_HTML)
+
     routes = [
         ("/", index),
         ("/pages/more", more),
         ("/robots.txt", robots),
         ("/sitemap.xml", sitemap),
         ("/static/app.js", app_js),
+        ("/recon/dom_hash", dom_hash),
     ]
     for path, handler in routes:
         name = f"recon_{path.strip('/') or 'index'}"
@@ -572,6 +617,7 @@ def create_app() -> FastAPI:
     _register_injection_safe(app)
     _register_payload_families(app)
     _register_oauth(app)
+    _register_path_relative(app)
     _register_safe(app)
     _register_recon(app)
     return app

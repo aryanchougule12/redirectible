@@ -172,6 +172,21 @@ MANIFEST: tuple[LabEndpoint, ...] = (
         "mints a 'code' and appends it -- a userinfo bypass delivers the code "
         "to the attacker host (canary logs ?code=...).",
     ),
+    # --- vulnerable: browser-engine differential (Part 5) ------------------
+    LabEndpoint(
+        "/vuln/relative_path_backslash", "next", "vuln", None, "location",
+        "path_relative_backslash", "/\\evil.example/account",
+        note="'Relative path only' guard: requires a leading '/' and rejects "
+        "'//', but reads '\\' as a literal path char. A browser folds '/\\host' "
+        "to '//host' (scheme-relative, off-site), landing on a clean /<nonce>.",
+    ),
+    # --- safe: browser-engine differential counterpart (Part 5) ------------
+    LabEndpoint(
+        "/safe/relative_path_strict", "next", "safe", None, "location",
+        "relative_path_backslash_clean", None,
+        note="Same relative-path guard, hardened: also rejects backslashes and "
+        "encoded backslashes (canonicalises like a browser) before redirecting.",
+    ),
     # --- safe: OAuth impact counterpart (Part 4) ---------------------------
     LabEndpoint(
         "/safe/oauth_strict", "redirect_uri", "safe", None, "location",

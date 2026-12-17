@@ -32,6 +32,7 @@ class Surface(StrEnum):
     REFRESH = "refresh_header"
     META_REFRESH = "meta_refresh"
     JS = "js_sink"
+    DOM = "dom_sink"
 
 
 @dataclass(frozen=True)
@@ -85,6 +86,59 @@ _JS_SINKS = (
     re.compile(r"window\.location\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE),
     re.compile(r"top\.location\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE),
 )
+
+
+# DOM-based redirect gadgets: a navigation sink whose value is read at runtime
+# from an attacker-influenceable DOM source, with no URL literal to extract.
+# These are pure browser-engine behaviour -- the server response is identical
+# whatever the attacker puts in `location.hash`, so they are invisible to a
+# header/chain scan and can only be confirmed by the L3 browser rung. The
+# detector flags the gadget (reporting the source expression as the "target")
+# so a page carrying one is surfaced as a browser-required candidate, honestly
+# distinct from a confirmed redirect.
+_DOM_SOURCE = (
+    r"(?:location\s*\.\s*(?:hash|search|href|pathname|toString\(\))"
+    r"|document\s*\.\s*(?:URL|documentURI|referrer|baseURI)"
+    r"|window\s*\.\s*name)"
+)
+_DOM_SINKS = (
+    re.compile(
+        r"(?:window\s*\.\s*)?location(?:\s*\.\s*href)?\s*=\s*([^;\n{}]*"
+        + _DOM_SOURCE
+        + r"[^;\n]*)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"location\s*\.\s*(?:assign|replace)\(\s*([^)]*" + _DOM_SOURCE + r"[^)]*)\)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"window\s*\.\s*open\(\s*([^),]*" + _DOM_SOURCE + r"[^),]*)",
+        re.IGNORECASE,
+    ),
+)
+
+
+def extract_dom_sinks(response: ProbeResponse) -> list[DetectedTarget]:
+    """Return DOM-based redirect gadgets found in the response body.
+
+    Each :class:`DetectedTarget` carries the *source expression* (e.g.
+    ``location.hash.slice(1)``) as its ``target`` and :attr:`Surface.DOM`. These
+    are heuristic, browser-required candidates: no URL is resolvable statically,
+    so they are never confirmed without the L3 rung. Kept separate from
+    :func:`extract_targets` so the ladder's L0/L1 logic is unchanged.
+    """
+    found: list[DetectedTarget] = []
+    seen: set[str] = set()
+    if not response.text:
+        return found
+    for pattern in _DOM_SINKS:
+        for match in pattern.finditer(response.text):
+            expr = match.group(1).strip()
+            if expr and expr not in seen:
+                seen.add(expr)
+                found.append(DetectedTarget(expr, Surface.DOM))
+    return found
 
 
 def extract_targets(response: ProbeResponse) -> list[DetectedTarget]:

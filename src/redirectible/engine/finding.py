@@ -57,6 +57,9 @@ class Finding(BaseModel):
     surface: str | None = None
     chain: list[ChainHop] = Field(default_factory=list)
     browser_final_origin: str | None = None
+    #: True when a real L3 browser landed on a different host than the chain's
+    #: computed final origin: a parser-differential divergence worth flagging.
+    browser_divergence: bool = False
     confidence_tier: Tier
     fooled_validators: list[str] = Field(default_factory=list)
     disagreement_score: int = 0
