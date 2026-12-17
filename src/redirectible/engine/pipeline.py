@@ -1,0 +1,271 @@
+"""Streaming hunt pipeline: discovery, scope+dedup, filter/rank, scan all at once.
+
+The batch hunt (:mod:`redirectible.engine.hunt`) runs each stage to completion
+before the next begins. This runs them *concurrently*, joined by bounded queues,
+so the moment a source yields its first URL it flows down the pipe and gets
+tested while discovery is still going:
+
+    discovery        scope+dedup       filter+rank        scanner pool      reporter
+    producers   ─▶   worker       ─▶   worker        ─▶   (N workers)  ─▶   (live)
+    (wayback,       (shared seen-    (redirect-cand,    (scan_param via    callback +
+     crawl, js,      set, scope       priority queue)    shared limiter &   accumulate
+     sitemap…)       gate)                               scoped fetcher)    for report)
+
+**The invariant.** Streaming must find exactly the same confirmed findings as
+batch. Parallelising changes performance, not behaviour. Two things guarantee
+it: the scope gate and the candidate dedup here are the *same* functions the
+batch hunt uses (:func:`~redirectible.engine.scope.Scope.allows`,
+:func:`~redirectible.discovery.filter.candidate_key`), and every discovered URL
+passes the central scope gate before anything touches the network to test it.
+
+**Backpressure.** Every queue is bounded. A slow scanner fills ``scan_q``; the
+filter then blocks on ``put``; ``cand_q`` fills; the scope worker blocks;
+``raw_q`` fills; the producers block. Discovery can never outrun testing and
+balloon memory.
+
+**Completion.** Each stage closes the next with a sentinel once its input is
+exhausted: producers -> one sentinel on ``raw_q``; the scope worker forwards it
+as one sentinel on ``cand_q``; the filter worker, on seeing it, emits one
+sentinel per scanner onto ``scan_q``; each scanner exits on a sentinel; when all
+scanners have exited the reporter is closed with a sentinel on ``findings_q``.
+No busy-waiting, no polling.
+
+**Shutdown.** If the optional ``shutdown`` event is set (e.g. on SIGINT), the
+producers stop discovering; the sentinel then propagates and every queued item
+already past discovery is drained and tested, so the report written so far is
+complete and uncorrupted.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from itertools import count
+from typing import Protocol
+
+from ..differential.origin import Origin
+from ..discovery.filter import (
+    Candidate,
+    candidate_key,
+    qualifying_params,
+    rank_candidates,
+)
+from ..discovery.url_source import SourceError, UrlSource
+from .concurrency import SeenSet
+from .finding import Finding
+from .hunt import HuntResult, ReconSummary, SourceCount
+from .probe import ProbeError
+from .scope import Scope, ScopedFetcher
+
+ProgressFn = Callable[[str], None]
+FindingFn = Callable[[Finding], None]
+
+
+class ParamScanner(Protocol):
+    """The slice of :class:`~redirectible.engine.scanner.Scanner` the pool needs."""
+
+    async def scan_param(
+        self,
+        entry: str,
+        param: str | None,
+        trusted_base: Origin,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> list[Finding]: ...
+
+
+# Distinct sentinel objects so a ``None`` payload can never be mistaken for one.
+class _Sentinel:
+    __slots__ = ()
+
+
+_STOP = _Sentinel()
+
+
+@dataclass(order=True)
+class _ScanItem:
+    """A priority-queue entry. Lower ``sort`` is served first; ``seq`` breaks ties.
+
+    ``candidate`` is never compared (``compare=False``), so two items with the
+    same priority never force a comparison of :class:`Candidate` objects.
+    """
+
+    sort: int
+    seq: int
+    candidate: Candidate | None = field(default=None, compare=False)
+
+
+def _noop(_message: str) -> None:
+    return None
+
+
+@dataclass
+class _Counters:
+    """Everything the recon summary needs, accumulated as the pipeline runs."""
+
+    union: int = 0  # distinct URLs seen (exact), pre-scope
+    discovered: int = 0  # distinct in-scope URLs
+    scope_dropped: int = 0  # distinct URLs refused by the scope gate
+    qualifying: int = 0  # (url, param) pairs that qualified, pre-dedup
+    candidates: int = 0  # distinct candidates handed to the scanner
+
+
+async def run_hunt_stream(
+    *,
+    scope: Scope,
+    sources: Sequence[UrlSource],
+    scanner: ParamScanner,
+    trusted_base: Origin,
+    scoped: ScopedFetcher,
+    seen: SeenSet | None = None,
+    workers: int = 4,
+    queue_size: int = 64,
+    max_candidates: int | None = None,
+    progress: ProgressFn | None = None,
+    on_finding: FindingFn | None = None,
+    shutdown: asyncio.Event | None = None,
+) -> HuntResult:
+    """Run the streaming pipeline and return the same :class:`HuntResult` as batch.
+
+    ``on_finding`` is called with each confirmed-or-not finding the instant the
+    scanner produces it (the live reporter hooks in here); the returned
+    ``HuntResult`` also carries the full, batch-sorted finding list so callers
+    can compare or write a final report.
+    """
+    emit = progress or _noop
+    seen = seen if seen is not None else SeenSet()
+    shutdown = shutdown if shutdown is not None else asyncio.Event()
+    counters = _Counters()
+    # Pre-sized so each source's count lands at its own index: the recon table
+    # lists sources in the order given, not in the order they happen to finish.
+    source_counts: list[SourceCount | None] = [None] * len(sources)
+    collected_candidates: list[Candidate] = []
+    findings: list[Finding] = []
+    seq = count()
+
+    raw_q: asyncio.Queue[str | _Sentinel] = asyncio.Queue(maxsize=queue_size)
+    cand_q: asyncio.Queue[str | _Sentinel] = asyncio.Queue(maxsize=queue_size)
+    scan_q: asyncio.PriorityQueue[_ScanItem] = asyncio.PriorityQueue(maxsize=queue_size)
+    findings_q: asyncio.Queue[Finding | _Sentinel] = asyncio.Queue(maxsize=queue_size)
+
+    async def produce(index: int, source: UrlSource) -> None:
+        produced = 0
+        error: str | None = None
+        try:
+            async for url in source.urls(scope):
+                if shutdown.is_set():
+                    break
+                produced += 1
+                await raw_q.put(url)
+        except (SourceError, ProbeError) as exc:
+            error = str(exc)
+        source_counts[index] = SourceCount(source.key, produced, error)
+        note = f" ({error})" if error else ""
+        emit(f"{source.key}: {produced} URL(s){note}")
+
+    async def produce_all() -> None:
+        # All producers run concurrently; one sentinel closes the scope stage
+        # only once every one of them has finished (or shutdown stopped them).
+        await asyncio.gather(*(produce(i, s) for i, s in enumerate(sources)))
+        await raw_q.put(_STOP)
+
+    async def scope_dedup() -> None:
+        while True:
+            item = await raw_q.get()
+            if isinstance(item, _Sentinel):
+                await cand_q.put(_STOP)
+                return
+            url = item
+            # Exact-URL dedup: the same URL from two sources is handled once.
+            if not seen.first_time(("url", url)):
+                continue
+            counters.union += 1
+            # Central scope gate -- the hard invariant. No URL is forwarded for
+            # testing until it passes, even though every source filters too.
+            if not scope.allows(url):
+                counters.scope_dropped += 1
+                continue
+            counters.discovered += 1
+            await cand_q.put(url)
+
+    async def filter_rank() -> None:
+        capped = False
+        while True:
+            item = await cand_q.get()
+            if isinstance(item, _Sentinel):
+                # One sentinel per scanner so each worker gets exactly one.
+                for _ in range(workers):
+                    await scan_q.put(_ScanItem(sort=1 << 30, seq=next(seq)))
+                return
+            url = item
+            for name, priority in qualifying_params(url):
+                counters.qualifying += 1
+                if not seen.first_time(("cand", *candidate_key(url, name))):
+                    continue
+                if capped:
+                    continue
+                cand = Candidate(url=url, param=name, priority=priority)
+                counters.candidates += 1
+                collected_candidates.append(cand)
+                # Negative priority => higher CandidatePriority is served first,
+                # so auth/SSO candidates are tested first even mid-stream.
+                await scan_q.put(
+                    _ScanItem(sort=-int(priority), seq=next(seq), candidate=cand)
+                )
+                if max_candidates is not None and counters.candidates >= max_candidates:
+                    capped = True
+
+    async def scan_worker() -> None:
+        while True:
+            item = await scan_q.get()
+            if item.candidate is None:
+                return
+            cand = item.candidate
+            group = await scanner.scan_param(cand.url, cand.param, trusted_base)
+            for finding in group:
+                await findings_q.put(finding)
+
+    async def scan_pool() -> None:
+        await asyncio.gather(*(scan_worker() for _ in range(workers)))
+        await findings_q.put(_STOP)
+
+    async def report() -> None:
+        confirmed = 0
+        while True:
+            item = await findings_q.get()
+            if isinstance(item, _Sentinel):
+                emit(f"{len(findings)} finding(s), {confirmed} confirmed")
+                return
+            findings.append(item)
+            if item.confirmed:
+                confirmed += 1
+            if on_finding is not None:
+                on_finding(item)
+
+    await asyncio.gather(
+        produce_all(),
+        scope_dedup(),
+        filter_rank(),
+        scan_pool(),
+        report(),
+    )
+
+    if counters.scope_dropped:
+        emit(f"scope lock dropped {counters.scope_dropped} off-scope URL(s) before testing")
+
+    findings.sort(key=lambda f: (int(f.severity), int(f.confidence_tier)), reverse=True)
+    recon = ReconSummary(
+        scope=scope.describe(),
+        sources=tuple(c for c in source_counts if c is not None),
+        discovered=counters.discovered,
+        candidates=counters.candidates,
+        qualifying=counters.qualifying,
+        scope_dropped=counters.scope_dropped,
+        scope_refusals=len(scoped.refusals),
+    )
+    return HuntResult(
+        recon=recon,
+        candidates=tuple(rank_candidates(collected_candidates)),
+        findings=tuple(findings),
+    )

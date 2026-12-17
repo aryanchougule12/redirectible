@@ -1,0 +1,429 @@
+"""The streaming pipeline, tested offline against the lab.
+
+The invariant that matters most: ``run_hunt_stream`` must find the *same*
+confirmed findings as the batch ``run_hunt`` -- parallelising is a performance
+change, not a behaviour change. The rest proves the pipeline mechanics:
+backpressure keeps bounded queues bounded, one shared limiter governs discovery
+and scanning together, a URL from two sources is scanned once, and a mid-run
+shutdown drains cleanly into valid partial results.
+
+A finding's payload carries a fresh random canary nonce every run, so findings
+are compared on their *vulnerability identity* -- endpoint template, param,
+surface, severity, tier, dangerous-flag -- not on the nonce-bearing payload.
+Streaming order is non-deterministic, so everything is compared as a set.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import AsyncIterator, Mapping
+
+import pytest
+
+from redirectible.canary.sink import create_sink_app
+from redirectible.detect import ProbeResponse
+from redirectible.differential.origin import Origin
+from redirectible.discovery.active import CrawlSource, JsMineSource, SitemapSource
+from redirectible.discovery.filter import url_template
+from redirectible.discovery.url_source import UrlSource
+from redirectible.engine.concurrency import HostRateLimiter, RateLimitedFetcher
+from redirectible.engine.finding import Finding
+from redirectible.engine.hunt import run_hunt
+from redirectible.engine.pipeline import run_hunt_stream
+from redirectible.engine.probe import AsgiFetcher, Fetcher, ProbeConfig, ProbeScheduler
+from redirectible.engine.scanner import Scanner
+from redirectible.engine.scope import Scope, ScopedFetcher
+from redirectible.lab.app import create_app
+from redirectible.lab.manifest import CANARY_HOST
+
+_HOST = "trusted.com"
+
+
+def _scoped_lab() -> ScopedFetcher:
+    sched = ProbeScheduler(
+        AsgiFetcher(create_app()), ProbeConfig(concurrency=8, per_host_interval=0.0)
+    )
+    return ScopedFetcher(sched, Scope.resolve(_HOST))
+
+
+def _scanner(scoped: ScopedFetcher) -> Scanner:
+    return Scanner(
+        lab_fetcher=scoped,
+        canary_host=CANARY_HOST,
+        canary_fetcher=AsgiFetcher(create_sink_app(), "canary"),
+        canary_base="http://canary",
+    )
+
+
+def _active_sources(scoped: ScopedFetcher) -> list[UrlSource]:
+    start = f"https://{_HOST}/"
+    return [
+        CrawlSource(scoped, depth=2, start_url=start),
+        SitemapSource(scoped, start_url=start),
+        JsMineSource(scoped, start_url=start),
+    ]
+
+
+def _vuln_identity(f: Finding) -> tuple[str, str | None, str | None, int, int, bool]:
+    """The stable identity of a finding (nonce-free, representative-free)."""
+    return (
+        url_template(f.target),
+        f.param,
+        f.surface,
+        int(f.severity),
+        int(f.confidence_tier),
+        f.dangerous,
+    )
+
+
+# --- the invariant ----------------------------------------------------------
+
+
+async def test_stream_finds_same_confirmed_findings_as_batch() -> None:
+    batch_scoped = _scoped_lab()
+    batch = await run_hunt(
+        scope=Scope.resolve(_HOST),
+        sources=_active_sources(batch_scoped),
+        scanner=_scanner(batch_scoped),
+        trusted_base=Origin("https", _HOST),
+        scoped=batch_scoped,
+    )
+
+    stream_scoped = _scoped_lab()
+    stream = await run_hunt_stream(
+        scope=Scope.resolve(_HOST),
+        sources=_active_sources(stream_scoped),
+        scanner=_scanner(stream_scoped),
+        trusted_base=Origin("https", _HOST),
+        scoped=stream_scoped,
+        workers=4,
+        queue_size=8,
+    )
+
+    batch_confirmed = {_vuln_identity(f) for f in batch.findings if f.confirmed}
+    stream_confirmed = {_vuln_identity(f) for f in stream.findings if f.confirmed}
+    assert batch_confirmed, "the lab must yield confirmed findings to compare"
+    assert stream_confirmed == batch_confirmed
+
+    # The recon arithmetic is deterministic and must match exactly.
+    assert stream.recon.discovered == batch.recon.discovered
+    assert stream.recon.candidates == batch.recon.candidates
+    assert stream.recon.qualifying == batch.recon.qualifying
+
+
+async def test_stream_reports_findings_live() -> None:
+    scoped = _scoped_lab()
+    live: list[Finding] = []
+    result = await run_hunt_stream(
+        scope=Scope.resolve(_HOST),
+        sources=_active_sources(scoped),
+        scanner=_scanner(scoped),
+        trusted_base=Origin("https", _HOST),
+        scoped=scoped,
+        on_finding=live.append,
+    )
+    # Every finding reached the live reporter exactly once as it was produced.
+    assert len(live) == len(result.findings)
+    assert {_vuln_identity(f) for f in live} == {
+        _vuln_identity(f) for f in result.findings
+    }
+
+
+# --- shared dedup -----------------------------------------------------------
+
+
+class _CountingScanner:
+    """Records every (entry, param) it is asked to scan; finds nothing."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str | None]] = []
+
+    async def scan_param(
+        self,
+        entry: str,
+        param: str | None,
+        trusted_base: Origin,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> list[Finding]:
+        self.calls.append((entry, param))
+        return []
+
+
+class _FixedSource:
+    """Yields a fixed list of URLs (ignores scope-driven discovery)."""
+
+    def __init__(self, key: str, urls: list[str]) -> None:
+        self.key = key
+        self._urls = urls
+
+    async def urls(self, scope: Scope) -> AsyncIterator[str]:
+        for url in self._urls:
+            yield url
+
+
+async def test_url_from_two_sources_is_scanned_once() -> None:
+    url = f"https://{_HOST}/go?next=https://{_HOST}/x"
+    scoped = _scoped_lab()
+    counting = _CountingScanner()
+    await run_hunt_stream(
+        scope=Scope.resolve(_HOST),
+        sources=[_FixedSource("a", [url]), _FixedSource("b", [url])],
+        scanner=counting,
+        trusted_base=Origin("https", _HOST),
+        scoped=scoped,
+        workers=3,
+    )
+    # Two sources emitted the same URL; the shared seen-set collapsed it to one.
+    assert counting.calls == [(url, "next")]
+
+
+# --- backpressure -----------------------------------------------------------
+
+
+class _Gap:
+    produced = 0
+    scanned = 0
+    peak = 0
+
+
+class _FloodSource:
+    """Emits many distinct candidate URLs as fast as the queues will take them.
+
+    Each URL has a distinct (non-numeric) path segment so none dedup away. At
+    each yield it records how far production has run ahead of scanning, so a
+    bounded pipeline shows a small peak gap and an unbounded one shows ~N.
+    """
+
+    key = "flood"
+
+    def __init__(self, n: int, gap: _Gap) -> None:
+        self._n = n
+        self._gap = gap
+
+    async def urls(self, scope: Scope) -> AsyncIterator[str]:
+        for i in range(self._n):
+            self._gap.produced += 1
+            self._gap.peak = max(self._gap.peak, self._gap.produced - self._gap.scanned)
+            yield f"https://{_HOST}/s{i}/go?next=/x"
+
+
+class _SlowScanner:
+    """A scanner that takes its time, to let production outrun it if it can."""
+
+    def __init__(self, gap: _Gap, delay: float) -> None:
+        self._gap = gap
+        self._delay = delay
+
+    async def scan_param(
+        self,
+        entry: str,
+        param: str | None,
+        trusted_base: Origin,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> list[Finding]:
+        await asyncio.sleep(self._delay)
+        self._gap.scanned += 1
+        return []
+
+
+async def test_backpressure_keeps_queues_bounded() -> None:
+    gap = _Gap()
+    n = 40
+    await run_hunt_stream(
+        scope=Scope.resolve(_HOST),
+        sources=[_FloodSource(n, gap)],
+        scanner=_SlowScanner(gap, delay=0.01),
+        trusted_base=Origin("https", _HOST),
+        scoped=_scoped_lab(),
+        workers=1,
+        queue_size=1,
+    )
+    assert gap.scanned == n  # everything was eventually tested
+    # With bounded queues the producer cannot run far ahead of the scanner; an
+    # unbounded pipeline would show a peak near n. A handful of in-flight slots
+    # (the four queues + one item inside each of the four workers) is the cap.
+    assert gap.peak <= 12, f"production ran {gap.peak} ahead; backpressure failed"
+
+
+# --- one shared rate limit for discovery and scanning -----------------------
+
+
+class _CountingFetcher:
+    """Counts every fetch that passes through it."""
+
+    def __init__(self, inner: Fetcher) -> None:
+        self.inner = inner
+        self.count = 0
+
+    async def fetch(
+        self, url: str, headers: Mapping[str, str] | None = None
+    ) -> ProbeResponse:
+        self.count += 1
+        return await self.inner.fetch(url, headers)
+
+
+class _FetchingScanner:
+    """Scans by making a few fetches through the fetcher it shares with crawl."""
+
+    def __init__(self, fetcher: Fetcher, per_candidate: int = 8) -> None:
+        self._fetcher = fetcher
+        self._per = per_candidate
+
+    async def scan_param(
+        self,
+        entry: str,
+        param: str | None,
+        trusted_base: Origin,
+        *,
+        headers: dict[str, str] | None = None,
+    ) -> list[Finding]:
+        for _ in range(self._per):
+            await self._fetcher.fetch(entry)
+        return []
+
+
+async def test_one_shared_limiter_governs_crawl_and_scan() -> None:
+    rate = 50.0
+    burst = 5.0
+    counting = _CountingFetcher(AsgiFetcher(create_app()))
+    limiter = HostRateLimiter(rate, burst=burst)
+    scoped = ScopedFetcher(RateLimitedFetcher(counting, limiter), Scope.resolve(_HOST))
+
+    start = time.monotonic()
+    await run_hunt_stream(
+        scope=Scope.resolve(_HOST),
+        sources=[CrawlSource(scoped, depth=1, start_url=f"https://{_HOST}/")],
+        scanner=_FetchingScanner(scoped, per_candidate=20),
+        trusted_base=Origin("https", _HOST),
+        scoped=scoped,
+        workers=4,
+        queue_size=8,
+    )
+    elapsed = time.monotonic() - start
+
+    # Crawl fetches and scan fetches both passed through the one limiter.
+    assert counting.count > burst, "need fetches past the burst to prove throttling"
+    # Token-bucket guarantee: in any elapsed time T the aggregate number of
+    # fetches to one host is at most burst + rate*T. That one bound holding over
+    # crawl + scan combined is exactly what "one shared budget" means. (A short
+    # run's *average* rate looks higher only because the burst is front-loaded.)
+    assert counting.count - burst <= rate * elapsed * 1.25, (
+        f"{counting.count} fetches in {elapsed:.2f}s exceeds burst + rate*t"
+    )
+    # And it genuinely throttled -- near-instant would mean no shared limiter.
+    assert elapsed >= (counting.count - burst) / rate * 0.7
+
+
+# --- graceful shutdown ------------------------------------------------------
+
+
+class _EndlessSource:
+    """Keeps emitting in-scope candidate URLs until the pipeline stops pulling."""
+
+    key = "endless"
+
+    def __init__(self, delay: float = 0.02) -> None:
+        self._delay = delay
+
+    async def urls(self, scope: Scope) -> AsyncIterator[str]:
+        i = 0
+        while True:
+            yield f"https://{_HOST}/s{i}/go?next=/x"
+            i += 1
+            await asyncio.sleep(self._delay)
+
+
+async def test_shutdown_drains_cleanly_into_valid_partial_results() -> None:
+    gap = _Gap()  # reuse as a simple scanned counter
+    shutdown = asyncio.Event()
+    scoped = _scoped_lab()
+
+    async def trip() -> None:
+        await asyncio.sleep(0.2)
+        shutdown.set()
+
+    class _TinyScanner:
+        async def scan_param(
+            self,
+            entry: str,
+            param: str | None,
+            trusted_base: Origin,
+            *,
+            headers: dict[str, str] | None = None,
+        ) -> list[Finding]:
+            gap.scanned += 1
+            return []
+
+    result, _ = await asyncio.gather(
+        run_hunt_stream(
+            scope=Scope.resolve(_HOST),
+            sources=[_EndlessSource()],
+            scanner=_TinyScanner(),
+            trusted_base=Origin("https", _HOST),
+            scoped=scoped,
+            workers=2,
+            queue_size=4,
+            shutdown=shutdown,
+        ),
+        trip(),
+    )
+
+    # It returned a well-formed result rather than hanging on the endless source.
+    assert isinstance(result.findings, tuple)
+    assert result.recon.discovered >= 0
+    # Shutdown stopped discovery early -- nowhere near the unbounded count.
+    assert result.recon.discovered < 500
+    # Recon accounting stayed consistent through the drain.
+    assert result.recon.candidates <= result.recon.discovered
+    assert result.recon.scope_dropped == 0
+
+
+async def test_shutdown_before_start_yields_empty_run() -> None:
+    shutdown = asyncio.Event()
+    shutdown.set()
+    scoped = _scoped_lab()
+    result = await run_hunt_stream(
+        scope=Scope.resolve(_HOST),
+        sources=[_EndlessSource()],
+        scanner=_CountingScanner(),
+        trusted_base=Origin("https", _HOST),
+        scoped=scoped,
+        shutdown=shutdown,
+    )
+    assert result.findings == ()
+    assert result.recon.candidates == 0
+
+
+# --- a buggy/hostile source still cannot escape scope -----------------------
+
+
+class _RogueSource:
+    key = "rogue"
+
+    async def urls(self, scope: Scope) -> AsyncIterator[str]:
+        yield f"https://{_HOST}/go?next=/legit"
+        yield "https://evil.example/x?next=/y"
+        yield "https://trusted.com.evil.com/z?url=/a"
+
+
+async def test_scope_gate_drops_offscope_in_stream() -> None:
+    counting = _CountingScanner()
+    scoped = _scoped_lab()
+    result = await run_hunt_stream(
+        scope=Scope.resolve(_HOST),
+        sources=[_RogueSource()],
+        scanner=counting,
+        trusted_base=Origin("https", _HOST),
+        scoped=scoped,
+    )
+    assert result.recon.scope_dropped == 2
+    assert result.recon.discovered == 1
+    assert counting.calls == [(f"https://{_HOST}/go?next=/legit", "next")]
+    assert not any("evil" in entry for entry, _ in counting.calls)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(pytest.main([__file__, "-q"]))
