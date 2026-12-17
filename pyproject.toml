@@ -49,6 +49,13 @@ python_version = "3.11"
 strict = true
 files = ["src", "tests"]
 
+# Playwright is an optional [browser] extra; CI installs only [dev], so its
+# import must not fail --strict when the package is absent (it is guarded by a
+# try/except ImportError at runtime).
+[[tool.mypy.overrides]]
+module = ["playwright.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
