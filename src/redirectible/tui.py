@@ -178,6 +178,7 @@ async def live_hunt_runner(
         build_canary,
         build_passive_client,
         build_target_fetcher,
+        drop_passive_for_ip,
     )
     from .differential.origin import Origin
     from .engine.pipeline import run_hunt_stream
@@ -195,6 +196,13 @@ async def live_hunt_runner(
     start = config.target if "://" in config.target else f"https://{config.target}"
     trusted_base = Origin("https", host)
 
+    # Archives only return noise for an IP/loopback target: drop passive sources
+    # (active crawl/sitemap/js stay) so the dashboard doesn't crawl junk.
+    kept, skipped_passive_for_ip = drop_passive_for_ip(config.sources, host)
+    source_keys = tuple(kept)
+    if skipped_passive_for_ip:
+        progress("passive sources skipped for IP/loopback target")
+
     async with AsyncExitStack() as stack:
         raw = await build_target_fetcher(start, stack)
         scoped = _scoped_shared_limit(
@@ -208,10 +216,10 @@ async def live_hunt_runner(
             canary_base=canary_base,
         )
         passive_client = None
-        if any(k in passive_keys for k in config.sources):
+        if any(k in passive_keys for k in source_keys):
             passive_client = await build_passive_client(stack)
         sources = assemble_sources(
-            config.sources,
+            source_keys,
             scoped=scoped,
             start=start,
             config=config,

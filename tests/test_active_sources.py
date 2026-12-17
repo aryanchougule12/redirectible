@@ -99,6 +99,25 @@ async def test_crawler_discovers_linked_vuln_endpoints() -> None:
     assert "/vuln/sink_location" in joined  # discovered via a <form action>
 
 
+async def test_crawl_reaches_every_manifest_endpoint_via_hub() -> None:
+    # The /pages/all hub (linked from /) means a depth-2 crawl reaches every
+    # vulnerable, safe and fuzz-only endpoint, so a live dashboard run populates
+    # the full surface. sink_authed is the one exception: robots.txt disallows
+    # it, so a correct crawler never yields it.
+    from redirectible.lab.manifest import FUZZ_MANIFEST, MANIFEST
+
+    got = await _collect(CrawlSource(_lab_fetcher(), max_depth=2), _scope())
+    joined = "\n".join(got)
+    missing = [
+        e.path
+        for e in (*MANIFEST, *FUZZ_MANIFEST)
+        if "sink_authed" not in e.path and e.path not in joined
+    ]
+    assert not missing, f"depth-2 crawl missed: {missing}"
+    assert not any("sink_authed" in u for u in got)  # robots still honoured
+    assert not any("deep-reach" in u for u in got)  # hub must not shortcut the depth-4 marker
+
+
 async def test_crawler_never_fetches_offhost() -> None:
     fetcher = _lab_fetcher()
     # Exhaustive (unbounded depth): the whole graph, including the deep lookalike.

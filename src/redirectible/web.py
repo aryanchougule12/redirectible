@@ -181,6 +181,7 @@ def stat_frame(stat: Stat) -> dict[str, Any]:
         "candidates": stat.candidates,
         "scanning": stat.scanning,
         "synth": stat.synth,
+        "unreachable": stat.unreachable,
     }
 
 
@@ -334,6 +335,7 @@ async def _run_socket(
                 "discovered": recon.discovered,
                 "candidates": recon.candidates,
                 "synth": recon.synth_candidates,
+                "unreachable": recon.unreachable,
             }
         )
     finally:
@@ -504,13 +506,14 @@ function resetLive() {
   findings = []; $("findings").innerHTML = ""; $("log").textContent = "";
   $("detail").textContent = "Select a finding to see its evidence.";
   $("sources_live").innerHTML = '<span class="k">sources:</span> (waiting)';
-  renderFunnel({discovered: 0, candidates: 0, scanning: 0, synth: 0});
+  renderFunnel({discovered: 0, candidates: 0, scanning: 0, synth: 0, unreachable: 0});
 }
-const funnelState = {discovered: 0, candidates: 0, scanning: 0, synth: 0};
+const funnelState = {discovered: 0, candidates: 0, scanning: 0, synth: 0, unreachable: 0};
 function renderFunnel(f) {
   const synth = f.synth ? ` (+${f.synth} synth)` : "";
+  const unreachable = f.unreachable ? ` &middot; ${f.unreachable} unreachable (skipped)` : "";
   $("funnel").innerHTML = `<span class="k">funnel:</span> discovered ${f.discovered}` +
-    ` &rarr; candidates ${f.candidates}${synth} &rarr; scanning ${f.scanning}`;
+    ` &rarr; candidates ${f.candidates}${synth} &rarr; scanning ${f.scanning}${unreachable}`;
 }
 const sourceCounts = {};
 function renderSources() {
@@ -583,8 +586,9 @@ function onFrame(fr) {
   else if (fr.type === "finished") {
     finish();
     const synth = fr.synth ? ` (+${fr.synth} synth)` : "";
+    const unreachable = fr.unreachable ? ` ${fr.unreachable} unreachable (skipped).` : "";
     setStatus(`Done — ${fr.findings} finding(s), ${confirmedCount} confirmed; ` +
-      `${fr.discovered} discovered, ${fr.candidates} candidates${synth}.`);
+      `${fr.discovered} discovered, ${fr.candidates} candidates${synth}.${unreachable}`);
   }
   else if (fr.type === "error") { finish(); setStatus("Failed: " + fr.error, true); }
 }

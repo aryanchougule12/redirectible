@@ -20,6 +20,7 @@ Two independent safety layers:
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 from collections.abc import Mapping
@@ -32,6 +33,8 @@ from ..detect import ProbeResponse
 from ..differential.origin import Origin, normalize_host
 from .probe import Fetcher, ProbeError
 
+_DEFAULT_PORTS = {"https": 443, "http": 80}
+
 
 class ScopeViolation(ProbeError):
     """An outbound request was refused because its host is out of scope."""
@@ -39,6 +42,49 @@ class ScopeViolation(ProbeError):
 
 def _host_of(url: str) -> str:
     return (urlsplit(url).hostname or "").lower()
+
+
+def _effective_port(url: str) -> int | None:
+    """The port a request to *url* would use: explicit, else the scheme default.
+
+    Returns ``None`` only when neither is knowable (no port and no http/https
+    scheme), so a port-locked scope can refuse rather than guess.
+    """
+    parts = urlsplit(url)
+    if parts.port is not None:
+        return parts.port
+    return _DEFAULT_PORTS.get((parts.scheme or "").lower())
+
+
+def _explicit_port(target: str) -> int | None:
+    """The port the operator typed in *target* (``host:8080``), or ``None``.
+
+    A scheme default is never inferred here: a bare ``example.com`` or
+    ``https://example.com`` carries no port, so the scope stays port-agnostic
+    (today's behaviour). Only an explicit ``:port`` locks the scope to it.
+    """
+    t = target.strip()
+    if "://" not in t:
+        t = "https://" + t.lstrip("/")
+    return urlsplit(t).port
+
+
+def is_ip_or_loopback(host: str) -> bool:
+    """True for an IP literal (v4/v6) or a loopback name (``localhost``).
+
+    Passive archives are keyed by registrable domain, so they can only ever
+    return noise for these targets -- they are skipped automatically.
+    """
+    h = host.strip().lower()
+    if not h:
+        return False
+    if h == "localhost" or h.endswith(".localhost"):
+        return True
+    try:
+        ipaddress.ip_address(h)
+    except ValueError:
+        return False
+    return True
 
 
 def target_host(target: str) -> str:
@@ -63,6 +109,10 @@ class Scope:
     #: Wildcard bases from ``*.domain`` entries; each matches the apex and any
     #: subdomain of ``domain``.
     wildcards: frozenset[str] = frozenset()
+    #: When set (an explicit ``host:port`` target), only that port is in scope;
+    #: a URL on another port of the same host is refused. ``None`` is port-
+    #: agnostic -- the default for a bare domain and for scope files.
+    port: int | None = None
 
     @classmethod
     def from_entries(cls, entries: list[str]) -> Scope:
@@ -113,13 +163,15 @@ class Scope:
         host = target_host(target)
         if not host:
             raise ValueError(f"cannot derive scope: {target!r} has no host")
+        # An explicit host:port locks the scope to that port; a bare host does
+        # not, so other-port candidates of the same host are out of scope.
+        port = _explicit_port(target)
         registrable = Origin("https", host).registrable_domain
-        if registrable is not None and host == registrable:
-            if include_subdomains:
-                return cls(wildcards=frozenset({registrable}))
-            return cls(exact=frozenset({host}))
-        # Subdomain, IP, or no registrable domain: lock to the exact host.
-        return cls(exact=frozenset({host}))
+        if registrable is not None and host == registrable and include_subdomains:
+            return cls(wildcards=frozenset({registrable}), port=port)
+        # Apex without the flag, subdomain, IP, or no registrable domain: lock
+        # to the exact host.
+        return cls(exact=frozenset({host}), port=port)
 
     def allows_host(self, host: str) -> bool:
         host = host.lower()
@@ -128,11 +180,16 @@ class Scope:
         return any(host == base or host.endswith(f".{base}") for base in self.wildcards)
 
     def allows(self, url: str) -> bool:
-        return self.allows_host(_host_of(url))
+        if not self.allows_host(_host_of(url)):
+            return False
+        if self.port is None:
+            return True
+        return _effective_port(url) == self.port
 
     def describe(self) -> str:
         parts = sorted(self.exact) + [f"*.{w}" for w in sorted(self.wildcards)]
-        return ", ".join(parts) if parts else "(empty)"
+        base = ", ".join(parts) if parts else "(empty)"
+        return f"{base} :{self.port}" if self.port is not None else base
 
     @property
     def subdomains_in_scope(self) -> bool:
@@ -184,7 +241,9 @@ class ScopedFetcher:
         body: bytes | None = None,
     ) -> ProbeResponse:
         host = _host_of(url)
-        allowed = self.scope.allows_host(host)
+        # allows(url), not allows_host: a port-locked scope must refuse another
+        # port of the same host here, at the one gate every request passes.
+        allowed = self.scope.allows(url)
         self.log.append(ScopeEvent(url=url, host=host, allowed=allowed))
         if not allowed:
             raise ScopeViolation(

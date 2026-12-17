@@ -231,6 +231,25 @@ def test_select_sources_unknown_raises() -> None:
         cli._select_sources("w,bogus", passive_only=False)
 
 
+def test_drop_passive_for_ip_strips_passive_and_keeps_active() -> None:
+    kept, skipped = cli.drop_passive_for_ip(["w", "cc", "crawl", "sitemap", "js"], "127.0.0.1")
+    assert kept == ["crawl", "sitemap", "js"]
+    assert skipped is True
+
+
+def test_drop_passive_for_ip_leaves_domain_targets_untouched() -> None:
+    keys = ["w", "cc", "crawl"]
+    kept, skipped = cli.drop_passive_for_ip(keys, "example.com")
+    assert kept == keys
+    assert skipped is False
+
+
+def test_drop_passive_for_ip_no_passive_selected_is_not_a_skip() -> None:
+    kept, skipped = cli.drop_passive_for_ip(["crawl", "js"], "localhost")
+    assert kept == ["crawl", "js"]
+    assert skipped is False  # nothing to skip even though host is loopback
+
+
 def test_hunt_runs_against_lab_active_sources(
     runner: CliRunner, lab_target: _CountingTarget, tmp_path: Path
 ) -> None:

@@ -12,6 +12,7 @@ scan, so one token bucket governs everything that touches the target host.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
@@ -25,6 +26,8 @@ from .scanner import Scanner, ScanTarget
 from .scope import Scope, ScopedFetcher
 
 ProgressFn = Callable[[str], None]
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -50,6 +53,9 @@ class ReconSummary:
     #: Synthetic (active-fuzz) candidates appended after the real ones. 0 when
     #: fuzz mode is off, so the recon of a normal hunt is unchanged.
     synth_candidates: int = 0
+    #: Candidates the scanner could not reach (transport failures). Counted, not
+    #: crashed on; surfaced as "N unreachable (skipped)".
+    unreachable: int = 0
 
     @property
     def dedup_ratio(self) -> float:
@@ -83,6 +89,13 @@ async def _drain(source: UrlSource, scope: Scope) -> _SourceOutput:
             collected.append(url)
     except (SourceError, ProbeError) as exc:
         return _SourceOutput(source.key, collected, str(exc))
+    except Exception as exc:  # noqa: BLE001 - discovery source must not abort the hunt
+        # One flaky source (a parser blowing up, an SDK quirk) is recorded as a
+        # zeroed source so the rest of discovery proceeds. This broad catch is
+        # sanctioned ONLY here, around a source's own iterator -- never around
+        # scan/verify logic, where an unexpected error is a bug that must surface.
+        _log.warning("discovery source %s failed: %s", source.key, exc, exc_info=True)
+        return _SourceOutput(source.key, collected, f"unexpected: {exc}")
     return _SourceOutput(source.key, collected, None)
 
 
@@ -144,6 +157,8 @@ async def run_hunt(
     ]
     emit(f"scanning {len(targets)} candidate(s)")
     findings = await scanner.scan(targets)
+    # The unreachable count is surfaced once, in the recon summary (render_recon),
+    # so both the batch and streaming paths report it the same single way.
     emit(f"{len(findings)} finding(s), {sum(1 for f in findings if f.confirmed)} confirmed")
 
     recon = ReconSummary(
@@ -155,5 +170,6 @@ async def run_hunt(
         scope_dropped=scope_dropped,
         scope_refusals=len(scoped.refusals),
         synth_candidates=len(synth),
+        unreachable=scanner.unreachable,
     )
     return HuntResult(recon=recon, candidates=tuple(candidates), findings=tuple(findings))

@@ -39,6 +39,7 @@ complete and uncorrupted.
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from itertools import count
@@ -62,6 +63,8 @@ from .scope import Scope, ScopedFetcher
 
 ProgressFn = Callable[[str], None]
 FindingFn = Callable[[Finding], None]
+
+_log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -90,6 +93,9 @@ class Stat:
     #: Synthetic (active-fuzz) candidates queued so far. 0 when fuzz is off, so a
     #: normal hunt's funnel telemetry is unchanged.
     synth: int = 0
+    #: Candidates a scan worker could not reach (transport failures), counted and
+    #: skipped rather than crashed on.
+    unreachable: int = 0
 
 
 StatFn = Callable[["Stat"], None]
@@ -149,6 +155,7 @@ class _Counters:
     candidates: int = 0  # distinct real candidates handed to the scanner
     synth: int = 0  # distinct synthetic (active-fuzz) candidates queued
     scanning: int = 0  # candidates a scan worker has picked up
+    unreachable: int = 0  # candidates a scan worker could not reach (transport)
 
 
 async def run_hunt_stream(
@@ -206,6 +213,7 @@ async def run_hunt_stream(
                 candidates=counters.candidates,
                 scanning=counters.scanning,
                 synth=counters.synth,
+                unreachable=counters.unreachable,
             )
         )
 
@@ -227,6 +235,12 @@ async def run_hunt_stream(
                 await raw_q.put(url)
         except (SourceError, ProbeError) as exc:
             error = str(exc)
+        except Exception as exc:  # noqa: BLE001 - discovery source must not abort the hunt
+            # One flaky source is recorded as a zeroed source so the other
+            # producers and the scan stages carry on. Sanctioned ONLY here,
+            # around a source's own iterator -- never around scan/verify logic.
+            _log.warning("discovery source %s failed: %s", source.key, exc, exc_info=True)
+            error = f"unexpected: {exc}"
         source_counts[index] = SourceCount(source.key, produced, error)
         note = f" ({error})" if error else ""
         emit(f"{source.key}: {produced} URL(s){note}")
@@ -333,9 +347,17 @@ async def run_hunt_stream(
             cand = item.candidate
             counters.scanning += 1
             emit_funnel()
-            group = await scanner.scan_param(
-                cand.url, cand.param, trusted_base, synthetic=cand.synthetic
-            )
+            # A transport failure on one candidate is non-fatal: count it and
+            # move on. The worker exits ONLY on the _STOP sentinel above. A
+            # non-transport exception is a real bug and propagates.
+            try:
+                group = await scanner.scan_param(
+                    cand.url, cand.param, trusted_base, synthetic=cand.synthetic
+                )
+            except ProbeError:
+                counters.unreachable += 1
+                emit_funnel()
+                continue
             for finding in group:
                 await findings_q.put(finding)
 
@@ -377,6 +399,7 @@ async def run_hunt_stream(
         scope_dropped=counters.scope_dropped,
         scope_refusals=len(scoped.refusals),
         synth_candidates=counters.synth,
+        unreachable=counters.unreachable,
     )
     return HuntResult(
         recon=recon,

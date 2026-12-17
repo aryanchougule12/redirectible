@@ -145,7 +145,11 @@ class HttpxFetcher:
             response = await self.client.request(
                 method.upper(), url, headers=dict(headers or {}), content=body
             )
-        except httpx.TransportError as exc:  # pragma: no cover - network path
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:  # pragma: no cover - network path
+            # Any httpx failure -- transport (connect/TLS/timeout/protocol) or a
+            # malformed URL (httpx.InvalidURL is not an HTTPError subclass) --
+            # becomes a retriable TransportProbeError the scheduler + scanner
+            # then handle. Non-httpx exceptions are real bugs and propagate.
             raise TransportProbeError(str(exc)) from exc
         return ProbeResponse(
             status_code=response.status_code,

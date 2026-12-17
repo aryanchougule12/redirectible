@@ -18,6 +18,7 @@ from redirectible.engine.scope import (
     ScopedFetcher,
     ScopeViolation,
     authorization_recorded,
+    is_ip_or_loopback,
     record_authorization,
 )
 
@@ -135,6 +136,59 @@ async def test_scoped_fetcher_refuses_off_scope_without_sending() -> None:
     assert inner.calls == []
     assert len(sf.refusals) == 1
     assert sf.refusals[0].host == "evil.example"
+
+
+# --- IP / loopback classifier (CP4) -----------------------------------------
+
+
+@pytest.mark.parametrize(
+    "host",
+    ["127.0.0.1", "10.0.0.5", "93.184.216.34", "::1", "fe80::1", "localhost", "dev.localhost"],
+)
+def test_is_ip_or_loopback_true(host: str) -> None:
+    assert is_ip_or_loopback(host)
+
+
+@pytest.mark.parametrize("host", ["example.com", "bbc.co.uk", "app.internal", "", "localhostx.com"])
+def test_is_ip_or_loopback_false(host: str) -> None:
+    assert not is_ip_or_loopback(host)
+
+
+# --- host:port scope honours the port (CP4) ---------------------------------
+
+
+def test_bare_host_is_port_agnostic() -> None:
+    scope = Scope.resolve("example.com")
+    assert scope.port is None
+    assert scope.allows("https://example.com/x")  # 443
+    assert scope.allows("http://example.com/x")  # 80
+    assert scope.allows("https://example.com:8443/x")  # any port
+
+
+def test_explicit_port_locks_scope_to_that_port() -> None:
+    scope = Scope.resolve("https://example.com:8443")
+    assert scope.port == 8443
+    assert scope.allows("https://example.com:8443/deep")
+    assert not scope.allows("https://example.com/deep")  # default 443 is out
+    assert not scope.allows("https://example.com:9000/deep")  # other port is out
+
+
+def test_explicit_port_on_ip_target() -> None:
+    scope = Scope.resolve("127.0.0.1:8080")
+    assert scope.port == 8080
+    assert scope.allows("http://127.0.0.1:8080/x")
+    assert not scope.allows("http://127.0.0.1:9090/x")
+    assert not scope.allows("http://127.0.0.1/x")  # default 80 is out of scope
+
+
+async def test_scoped_fetcher_refuses_other_port_of_same_host() -> None:
+    inner = RecordingFetcher()
+    sf = ScopedFetcher(inner, Scope.resolve("https://app.test:8443"))
+    with pytest.raises(ScopeViolation):
+        await sf.fetch("https://app.test:9000/pwn")
+    assert inner.calls == []  # never sent off-port
+    await sf.fetch("https://app.test:8443/ok")
+    assert inner.calls == ["https://app.test:8443/ok"]
 
 
 def test_authorization_round_trip(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
