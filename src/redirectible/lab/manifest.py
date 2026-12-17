@@ -1,0 +1,172 @@
+"""Ground-truth manifest for the vulnerable lab.
+
+One row per endpoint with its expected verdict and, for vulnerable rows, a
+known-working bypass payload. The Step 6 benchmark reads this to compute recall
+and false-positive rate automatically, so it must be exact: every bypass listed
+here is asserted to actually fire in ``tests/test_lab.py``, and every safe row
+is asserted to resist the entire Step 2 payload set.
+
+``netloc_eq`` has no vulnerable endpoint on purpose: the exact-equality idiom is
+not bypassable by any payload the engine produces, so it appears only as
+``/safe/netloc_eq_correct``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal
+
+#: The attacker host every bypass payload injects.
+CANARY_HOST = "evil.example"
+
+Expected = Literal["vuln", "safe"]
+
+
+@dataclass(frozen=True)
+class LabEndpoint:
+    """One ground-truth labelled endpoint."""
+
+    path: str
+    param: str | None
+    expected: Expected
+    validator: str | None
+    sink_type: str
+    bypass_class: str
+    bypass: str | None
+    note: str = ""
+    requires_header: tuple[str, str] | None = None
+    always_offsite: bool = False
+
+
+MANIFEST: tuple[LabEndpoint, ...] = (
+    # --- vulnerable: one per bypassable panel validator --------------------
+    LabEndpoint(
+        "/vuln/startswith", "next", "vuln", "startswith_scheme_host", "location",
+        "authority_affix", "https://trusted.com.evil.example",
+    ),
+    LabEndpoint(
+        "/vuln/substring", "url", "vuln", "substring_contains_host", "location",
+        "substring_injection", "https://evil.example/trusted.com",
+    ),
+    LabEndpoint(
+        "/vuln/regex_subdomain", "redirect", "vuln", "regex_subdomain", "location",
+        "regex_prefix", "https://trusted.com.evil.example",
+    ),
+    LabEndpoint(
+        "/vuln/netloc_endswith", "return", "vuln", "urlparse_netloc_endswith", "location",
+        "netloc_suffix", "https://nottrusted.com",
+    ),
+    LabEndpoint(
+        "/vuln/hostname_endswith", "dest", "vuln", "urlparse_hostname_endswith", "location",
+        "backslash_host", "https://evil.example\\.trusted.com",
+    ),
+    LabEndpoint(
+        "/vuln/decode_once", "continue", "vuln", "decode_once_startswith", "location",
+        "encoded_slash_userinfo", "https:%2f%2ftrusted.com@evil.example",
+    ),
+    LabEndpoint(
+        "/vuln/denylist_double_slash", "r", "vuln", "denylist_double_slash", "location",
+        "single_slash", "https:/evil.example",
+    ),
+    LabEndpoint(
+        "/vuln/denylist_protocol", "redirect_uri", "vuln", "denylist_scheme_separator", "location",
+        "protocol_relative", "//evil.example",
+    ),
+    LabEndpoint(
+        "/vuln/denylist_http_prefix", "RelayState", "vuln",
+        "denylist_scheme_and_slashes", "location",
+        "backslash_prefix", "https:\\evil.example",
+    ),
+    # --- vulnerable: one per sink mechanism (guard = startswith) -----------
+    LabEndpoint(
+        "/vuln/sink_location", "next", "vuln", "startswith_scheme_host", "location",
+        "authority_affix", "https://trusted.com.evil.example",
+    ),
+    LabEndpoint(
+        "/vuln/sink_refresh", "url", "vuln", "startswith_scheme_host", "refresh",
+        "authority_affix", "https://trusted.com.evil.example",
+    ),
+    LabEndpoint(
+        "/vuln/sink_meta", "dest", "vuln", "startswith_scheme_host", "meta",
+        "authority_affix", "https://trusted.com.evil.example",
+    ),
+    LabEndpoint(
+        "/vuln/sink_js", "callback", "vuln", "startswith_scheme_host", "js",
+        "authority_affix", "https://trusted.com.evil.example",
+    ),
+    LabEndpoint(
+        "/vuln/sink_chain_3hop", "next", "vuln", "startswith_scheme_host", "chain",
+        "authority_affix", "https://trusted.com.evil.example",
+        note="Only the 3rd hop validates; the first two bounce internally.",
+    ),
+    LabEndpoint(
+        "/vuln/sink_authed", "next", "vuln", "startswith_scheme_host", "location",
+        "authority_affix", "https://trusted.com.evil.example",
+        note="Redirects only when authenticated.",
+        requires_header=("x-session", "valid"),
+    ),
+    LabEndpoint(
+        "/vuln/sink_dangerous", "next", "vuln", "denylist_scheme_separator", "js",
+        "dangerous_scheme", "javascript:alert(1)",
+        note="Allows javascript:/data: through -> XSS escalation.",
+    ),
+    # --- safe: hardened endpoints and controls -----------------------------
+    LabEndpoint(
+        "/safe/exact_allowlist", "next", "safe", None, "location",
+        "exact_origin_allowlist", None,
+    ),
+    LabEndpoint(
+        "/safe/relative_only", "next", "safe", None, "location",
+        "relative_path_only", None,
+    ),
+    LabEndpoint(
+        "/safe/hmac_token", "url", "safe", None, "location",
+        "signed_target", None, note="Requires a valid HMAC sig param.",
+    ),
+    LabEndpoint(
+        "/safe/netloc_eq_correct", "next", "safe", "urlparse_netloc_eq", "location",
+        "exact_netloc", None,
+    ),
+    LabEndpoint(
+        "/safe/hostname_endswith_correct", "next", "safe", None, "location",
+        "hardened_hostname_suffix", None,
+    ),
+    LabEndpoint(
+        "/safe/same_site_sibling", "next", "safe", None, "location",
+        "hardened_hostname_suffix", None,
+    ),
+    LabEndpoint(
+        "/safe/scheme_host_allowlist", "next", "safe", None, "location",
+        "hardened_host_allowlist", None,
+    ),
+    LabEndpoint(
+        "/safe/catch_all_offsite", None, "safe", None, "location",
+        "baseline_offsite_control", None,
+        note="Always redirects off-site to a fixed partner; not input-controlled.",
+        always_offsite=True,
+    ),
+    LabEndpoint(
+        "/safe/fixed_internal", None, "safe", None, "location",
+        "fixed_internal_control", None,
+        note="Always redirects to a fixed same-site path, ignoring input.",
+    ),
+    LabEndpoint(
+        "/safe/reject_all", None, "safe", None, "none",
+        "never_redirects", None,
+    ),
+)
+
+
+def vuln_endpoints() -> tuple[LabEndpoint, ...]:
+    return tuple(e for e in MANIFEST if e.expected == "vuln")
+
+
+def safe_endpoints() -> tuple[LabEndpoint, ...]:
+    return tuple(e for e in MANIFEST if e.expected == "safe")
+
+
+def by_path(path: str) -> LabEndpoint:
+    for endpoint in MANIFEST:
+        if endpoint.path == path:
+            return endpoint
+    raise KeyError(path)
