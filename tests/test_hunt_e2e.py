@@ -46,7 +46,7 @@ def _scanner() -> Scanner:
 def _active_sources(scoped: ScopedFetcher) -> list[UrlSource]:
     start = f"https://{_HOST}/"
     return [
-        CrawlSource(scoped, depth=2, start_url=start),
+        CrawlSource(scoped, max_depth=2, start_url=start),
         SitemapSource(scoped, start_url=start),
         JsMineSource(scoped, start_url=start),
     ]

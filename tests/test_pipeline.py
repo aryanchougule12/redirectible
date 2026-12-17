@@ -59,7 +59,7 @@ def _scanner(scoped: ScopedFetcher) -> Scanner:
 def _active_sources(scoped: ScopedFetcher) -> list[UrlSource]:
     start = f"https://{_HOST}/"
     return [
-        CrawlSource(scoped, depth=2, start_url=start),
+        CrawlSource(scoped, max_depth=2, start_url=start),
         SitemapSource(scoped, start_url=start),
         JsMineSource(scoped, start_url=start),
     ]
@@ -300,7 +300,7 @@ async def test_one_shared_limiter_governs_crawl_and_scan() -> None:
     start = time.monotonic()
     await run_hunt_stream(
         scope=Scope.resolve(_HOST),
-        sources=[CrawlSource(scoped, depth=1, start_url=f"https://{_HOST}/")],
+        sources=[CrawlSource(scoped, max_depth=1, start_url=f"https://{_HOST}/")],
         scanner=_FetchingScanner(scoped, per_candidate=20),
         trusted_base=Origin("https", _HOST),
         scoped=scoped,

@@ -315,12 +315,19 @@ report with a recon section above the findings table.
   otx. Each is an async `UrlSource` over an `httpx.AsyncClient`, bounded pages,
   retry-with-jitter, drops off-scope at the source. NOT reachable from the
   sandbox → tested with respx mocks + recorded fixtures (tests/fixtures/).
-- **Active (discovery/active/):** `crawl` (BFS, depth/max-urls, robots-aware,
-  same-scope only), `sitemap` (robots `Sitemap:` + sitemap.xml, index
-  recursion), `js` (mines `<script src>` for sink/URL literals). Drive the
-  shared `ScopedFetcher(ProbeScheduler(fetcher))` so discovery + scan share one
-  token bucket + scope gate. Lab extended with `/`, `/pages/more`, robots.txt,
-  sitemap.xml, `/static/app.js`, and an off-host `evil.example` decoy.
+- **Active (discovery/active/):** `crawl` (exhaustive scope-locked BFS,
+  loop-safe dedup; bounds = `max_urls` default 20000, optional `max_depth`
+  ceiling, shared rate limit; optional `--render` headless link extraction via
+  `render.py`, degrades to static when no browser), `sitemap` (robots
+  `Sitemap:` + sitemap.xml, index recursion), `js` (mines `<script src>` for
+  sink/URL literals). Drive the shared `ScopedFetcher(ProbeScheduler(fetcher))`
+  so discovery + scan share one token bucket + scope gate. Recon lab fixtures:
+  `/`, `/pages/more`, a depth-4 graph (`/pages/level3` → `/pages/level4` → a
+  `deep-reach` vuln link, with a self/back cycle), a script-built SPA page
+  (`/pages/spa`, link only in the rendered DOM), robots.txt, sitemap.xml,
+  `/static/app.js`, and off-host `evil.example` + `trusted.com.evil.example`
+  lookalike decoys. These recon pages are NOT in the manifest, so bench is
+  unchanged.
 - **Filter (discovery/filter.py):** keep if redirect-wordlist param OR
   url-shaped value (encoded forms too); auth/SSO params + endpoints float to
   top; template dedup (value placeholders + numeric/UUID path collapse).
