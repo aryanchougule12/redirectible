@@ -15,12 +15,14 @@ import pytest
 
 from redirectible.benchmark import (
     BenchmarkResult,
+    FuzzBenchmarkResult,
     result_to_dict,
     result_to_markdown,
     run_benchmark,
+    run_fuzz_benchmark,
     write_results,
 )
-from redirectible.lab.manifest import MANIFEST
+from redirectible.lab.manifest import FUZZ_MANIFEST, MANIFEST
 
 #: The published recall baseline (also the CI regression threshold). All
 #: validator idioms, the five sink mechanisms, the five Part 2 injection
@@ -106,3 +108,50 @@ def test_markdown_table_reflects_numbers(result: BenchmarkResult) -> None:
     md = result_to_markdown(result)
     assert f"{result.vuln_confirmed}/{result.vuln_total}" in md
     assert "False positives" in md
+
+
+# --- Step 9: the default gate excludes fuzz-only; fuzz gate is separate ------
+
+
+def test_default_benchmark_excludes_every_fuzz_only_endpoint(result: BenchmarkResult) -> None:
+    # The default recall/FP numbers are computed on the 42-endpoint set only; no
+    # fuzz-only endpoint is scored there, so the baseline denominator is intact.
+    fuzz_paths = {e.path for e in FUZZ_MANIFEST}
+    scored = {e.path for e in result.endpoints}
+    assert scored.isdisjoint(fuzz_paths)
+    assert result.total_endpoints == 42
+
+
+@pytest.fixture
+async def fuzz_result() -> FuzzBenchmarkResult:
+    return await run_fuzz_benchmark()
+
+
+def test_fuzz_mode_confirms_every_fuzz_only_vuln(fuzz_result: FuzzBenchmarkResult) -> None:
+    # Active-fuzz synthesizes candidates for the bare paramless endpoints and
+    # confirms each one: a query sink reached via an injected param, a path sink,
+    # and an X-Forwarded-Host sink.
+    fuzz_vuln = sum(1 for e in FUZZ_MANIFEST if e.expected == "vuln")
+    assert fuzz_result.vuln_total == fuzz_vuln == 3
+    assert fuzz_result.vuln_confirmed == fuzz_result.vuln_total
+    assert fuzz_result.synth_candidates > 0
+    confirmed_paths = {e.path for e in fuzz_result.endpoints if e.confirmed}
+    assert confirmed_paths == {"/fuzz/query_sink", "/fuzz/path_sink", "/fuzz/header_sink"}
+
+
+def test_fuzz_mode_is_zero_fp_on_safe_decoys(fuzz_result: FuzzBenchmarkResult) -> None:
+    # The non-negotiable half: not one synthetic candidate turns a safe decoy,
+    # at any tier.
+    fuzz_safe = sum(1 for e in FUZZ_MANIFEST if e.expected == "safe")
+    assert fuzz_result.safe_total == fuzz_safe == 2
+    assert fuzz_result.false_positives == 0
+    assert fuzz_result.safe_findings_any_tier == 0
+    assert fuzz_result.passed is True
+    for e in fuzz_result.endpoints:
+        if e.expected == "safe":
+            assert not e.detected, f"{e.path} must stay silent under fuzz"
+
+
+async def test_fuzz_benchmark_is_deterministic(fuzz_result: FuzzBenchmarkResult) -> None:
+    again = await run_fuzz_benchmark()
+    assert fuzz_result == again

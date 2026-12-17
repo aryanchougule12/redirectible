@@ -392,6 +392,53 @@ def _register_path_relative(app: FastAPI) -> None:
                       methods=["GET"], name="safe_relative_path_strict")
 
 
+def _register_fuzz(app: FastAPI) -> None:
+    """Step 9 fuzz-only endpoints: paramless as *linked*, so the default pipeline
+    synthesizes no candidate for them. Active-fuzz injects a candidate param,
+    which turns the vulnerable ones and must leave the safe decoys silent.
+
+    Each vulnerable endpoint reuses the same bypassable ``startswith`` guard as
+    the Part 1/2 sinks, reached through exactly the surface the synthesized
+    candidate drives: an injected query param, a trailing path segment, or the
+    ``X-Forwarded-Host`` header. The crawlable form of each is the *bare* path
+    with no redirect-shaped query string (see ``_INDEX_HTML``).
+    """
+
+    async def query_sink(request: Request) -> Response:
+        # Reads ?to= only if a client supplies it. As linked there is no such
+        # param, so nothing is scanned until active-fuzz synthesizes one.
+        value = request.query_params.get("to")
+        if value is not None and _allowed_by_startswith(value):
+            return _redirect(value)
+        return _rejected()
+
+    async def path_sink(request: Request) -> Response:
+        dest = unquote(request.path_params["dest"])
+        if _allowed_by_startswith(dest):
+            return _redirect(dest)
+        return _rejected()
+
+    async def header_sink(request: Request) -> Response:
+        xfh = request.headers.get("x-forwarded-host")
+        if xfh:
+            return _redirect(f"https://{xfh}/account")
+        return _rejected()
+
+    async def safe_fixed(request: Request) -> Response:
+        return _redirect("/dashboard")  # ignores every injected surface
+
+    async def safe_reject(request: Request) -> Response:
+        return _rejected()
+
+    app.add_api_route("/fuzz/query_sink", query_sink, methods=["GET"], name="fuzz_query_sink")
+    app.add_api_route(
+        "/fuzz/path_sink/{dest:path}", path_sink, methods=["GET"], name="fuzz_path_sink"
+    )
+    app.add_api_route("/fuzz/header_sink", header_sink, methods=["GET"], name="fuzz_header_sink")
+    app.add_api_route("/fuzz/safe_fixed", safe_fixed, methods=["GET"], name="fuzz_safe_fixed")
+    app.add_api_route("/fuzz/safe_reject", safe_reject, methods=["GET"], name="fuzz_safe_reject")
+
+
 def _is_clean(value: str) -> bool:
     """Reject backslashes, encoded backslashes and whitespace/control bytes.
 
@@ -528,6 +575,12 @@ _INDEX_HTML = f"""<!doctype html><html><head>
 <a href="{OFFHOST_DECOY}">partner (off-host)</a>
 <a href="/pages/more">more pages</a>
 <form action="/vuln/sink_location" method="get"><input name="next"></form>
+<h2>quick links</h2>
+<a href="/fuzz/query_sink">go</a>
+<a href="/fuzz/path_sink">redirector</a>
+<a href="/fuzz/header_sink">account</a>
+<a href="/fuzz/safe_fixed">home</a>
+<a href="/fuzz/safe_reject">closed</a>
 </body></html>"""
 
 _MORE_HTML = f"""<!doctype html><html><head><title>more</title></head><body>
@@ -675,6 +728,7 @@ def create_app() -> FastAPI:
     _register_payload_families(app)
     _register_oauth(app)
     _register_path_relative(app)
+    _register_fuzz(app)
     _register_safe(app)
     _register_recon(app)
     return app

@@ -827,12 +827,21 @@ def bench(
     max_fp: Annotated[
         int, typer.Option("--max-fp", help="Fail if false positives exceed this.")
     ] = 0,
+    fuzz: Annotated[
+        bool,
+        typer.Option(
+            "--fuzz/--no-fuzz",
+            help="Also run the active-fuzz benchmark: assert every fuzz-only "
+            "vulnerable endpoint is confirmed and zero findings on safe decoys.",
+        ),
+    ] = False,
 ) -> None:
     """Score the engine against the ground-truth lab; write results and a table.
 
     With --min-recall / --max-fp this is the CI regression gate: it exits
     non-zero if recall drops or any false positive (or any finding on a safe
-    endpoint) appears.
+    endpoint) appears. --fuzz adds the active-fuzz gate on the fuzz-only
+    endpoints (which never affect the default recall/FP numbers above).
     """
     from .benchmark import result_to_markdown, run_benchmark, write_results
 
@@ -847,6 +856,27 @@ def bench(
         failures.append(f"false positives {result.false_positives} > max {max_fp}")
     if result.safe_findings_any_tier > 0:
         failures.append(f"{result.safe_findings_any_tier} finding(s) on safe endpoints")
+
+    if fuzz:
+        from .benchmark import run_fuzz_benchmark
+
+        fz = asyncio.run(run_fuzz_benchmark())
+        typer.echo(
+            f"Active-fuzz: {fz.vuln_confirmed}/{fz.vuln_total} fuzz-only vulns "
+            f"confirmed, {fz.false_positives} FP and {fz.safe_findings_any_tier} "
+            f"finding(s) on {fz.safe_total} safe decoys "
+            f"({fz.synth_candidates} synthetic candidates scanned)."
+        )
+        if fz.vuln_confirmed < fz.vuln_total:
+            failures.append(
+                f"fuzz recall {fz.vuln_confirmed}/{fz.vuln_total}: active-fuzz "
+                "missed a fuzz-only vulnerable endpoint"
+            )
+        if fz.false_positives > 0:
+            failures.append(f"{fz.false_positives} fuzz FP on a safe decoy")
+        if fz.safe_findings_any_tier > 0:
+            failures.append(f"{fz.safe_findings_any_tier} fuzz finding(s) on safe decoys")
+
     if failures:
         typer.echo("REGRESSION: " + "; ".join(failures))
         raise typer.Exit(1)
