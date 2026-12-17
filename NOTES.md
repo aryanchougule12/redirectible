@@ -554,3 +554,49 @@ mutators. Nothing is claimed "confirmed" that the canary didn't observe.
 
 Gate: ruff clean · mypy --strict 76 files · 324 pytest · bench 21/23=91%, FP0,
 exit 0.
+
+## Expansion Part 4 — impact & OAuth module
+
+New `engine/impact.py` separates *impact* (what a redirect costs) from
+*confidence* (did it redirect). `classify_impact(finding)` returns an `Impact`
+(category, `proven`, cwe, leaked_params, oauth_flow, headline, detail). The
+honesty rule is the `proven` flag: it is True only when the scan established the
+consequence — a credential the canary actually logged, a confirmed off-site
+landing, or a dangerous scheme at a JS sink — and False (with "manual
+verification required") when only the parameter/flow shape warrants it.
+
+- Categories: `client_side_exec` (CWE-79), `oauth_code_theft`,
+  `token_exfiltration`, `offsite_phishing`.
+- `detect_oauth_flow(url)`: a `redirect_uri`-family param **and** a flow marker
+  (`response_type`/`client_id`/`scope`/…). A bare `?callback=` is not an
+  authorize endpoint.
+- `credentials_in_query(query)`: credential keys present in a raw query string,
+  run against the canary sink's recorded hit query. OAuth bearer keys
+  (`code`/`access_token`/`id_token`) → `oauth_code_theft`; broader secrets
+  (`samlresponse`/`assertion`/`ticket`/`jwt`/`session`…) → `token_exfiltration`.
+- `AUTH_PARAMS` moved from `finding.py` to `impact.py`; `finding` re-exports it
+  (poc.py's import is unchanged). No import cycle: `impact` imports `Finding`
+  only under `TYPE_CHECKING`; `finding` imports `Impact`/`AUTH_PARAMS` at runtime.
+- `Finding` gains optional `impact: Impact | None`; the scanner attaches it via
+  `model_copy(update=...)` after building the finding. Optional so old
+  findings.json still validate; reports fall back to `classify_impact` when absent.
+- Reports: poc.md gets an `## Impact` section (headline + detail + proven/manual
+  line); console adds an Impact column (`category (unconfirmed)` when not proven);
+  SARIF adds `impact`, `impactProven`, `oauthFlow`, `leakedParams` properties.
+
+Lab (Part 4), the honest proof of OAuth code theft:
+- `/vuln/oauth_authorize` (redirect_uri): prefix-checks `redirect_uri` against
+  `https://trusted.com` (a real weak check), then mints `code=…` and appends it
+  to the redirect target. The userinfo shape `https://trusted.com@evil.example/
+  <nonce>` passes the prefix check; the server redirects to
+  `…@evil.example/<nonce>?code=…`; the browser resolves the authority to the
+  canary and the sink logs `query=code=…`. So L4 **and** the canary log proves
+  the code reached the attacker (impact `oauth_code_theft`, proven=True,
+  leaked=['code']). Not a new bypass idiom — the prefix check is already covered
+  by `startswith_scheme_host`; this endpoint exists to prove *impact*.
+- `/safe/oauth_strict` (redirect_uri): exact registered-URI match
+  (`https://trusted.com/oauth/callback`, the OAuth spec requirement) before
+  minting. No engine payload equals it → silent.
+- Benchmark: 38→40 endpoints (24 vuln / 16 safe); recall rose 21/23 → 22/24
+  (0.9167); baseline bumped 0.91 → 0.9167 (recall legitimately rose); FP still 0.
+- Gate green: ruff, mypy --strict (78 files), pytest (337), bench exit 0.

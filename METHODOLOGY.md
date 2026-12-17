@@ -142,6 +142,33 @@ this redirect to the attacker origin." The canary records the nonce, the source,
 and the `Referer` (the page that issued the redirect), which becomes the
 `canary_hit.json` proof line in the evidence bundle.
 
+### Impact classification (what the redirect enables)
+
+Confidence (did it redirect?) and impact (what does the redirect cost?) are
+separate axes. Each finding is mapped to a concrete consequence, and — like the
+ladder — the consequence is marked **proven** only when the scan established it,
+never inferred from the shape of the parameter alone:
+
+- **Client-side code execution** — a dangerous-scheme payload reaches a
+  script sink (CWE-79).
+- **OAuth code / token theft** — the redirect sits on a `redirect_uri`-family
+  parameter, or the target is an OAuth/OIDC authorize request. *Proven* when the
+  canary's own hit log shows an `code`/`access_token`/`id_token` arriving at the
+  attacker host; otherwise reported *manual verification required*.
+- **Credential exfiltration** — some other secret-bearing parameter (a SAML
+  assertion, session ticket, JWT) is seen in the canary log, or the parameter is
+  an SSO/return field. Same proven / manual split.
+- **Off-site phishing** — the floor: user input controls an attacker-chosen
+  destination.
+
+The crucial honesty is in the proof source. Because the canary records the full
+query string of every hit, a weak OAuth authorize endpoint that appends a minted
+`code` to a bypassed `redirect_uri` leaves that `?code=…` in the canary's log
+when the bypass lands — so the token theft is an independently recorded fact,
+not a claim derived from the parameter's name. An auth parameter that merely
+redirects off-site, with no credential observed, is reported but explicitly
+flagged as needing a live flow to confirm.
+
 ## 4. False-positive controls
 
 Before any payload is trusted, two controls guard against a sink that would make
@@ -172,10 +199,10 @@ must acknowledge authorized use.
 ## 6. How the benchmark is computed
 
 `redirectible bench` (code in `src/redirectible/benchmark.py`) reads the lab
-manifest as ground truth and runs the full engine against all 38 endpoints with
+manifest as ground truth and runs the full engine against all 40 endpoints with
 the local (in-process) canary and no browser. It then computes:
 
-- **Recall** = confirmed (L2+) vulnerable endpoints / total vulnerable (23).
+- **Recall** = confirmed (L2+) vulnerable endpoints / total vulnerable (24).
 - **False positives** = confirmed findings on any `/safe/` endpoint (must be 0).
   The harness also tracks findings of *any* tier on safe endpoints as a stricter
   tripwire, and fails loudly if either is non-zero.

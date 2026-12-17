@@ -15,7 +15,8 @@ attacker host is whatever a payload injects.
 from __future__ import annotations
 
 import json as _json
-from urllib.parse import parse_qs, quote, unquote, urlparse
+import secrets
+from urllib.parse import parse_qs, quote, unquote, urlencode, urlparse
 
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import HTMLResponse, PlainTextResponse
@@ -320,6 +321,47 @@ def _register_payload_families(app: FastAPI) -> None:
         app.add_api_route(path, handler, methods=["GET"], name=path.strip("/").replace("/", "_"))
 
 
+#: The one redirect URI the strict OAuth client has registered. Exact-string
+#: match against this is the OAuth spec's own requirement, and no engine payload
+#: equals it, so ``/safe/oauth_strict`` stays silent.
+_REGISTERED_REDIRECT_URI = f"{TRUSTED_SCHEME}://{TRUSTED_HOST}/oauth/callback"
+
+
+def _register_oauth(app: FastAPI) -> None:
+    """Part 4: OAuth authorize endpoints, to demonstrate *impact* not a new idiom.
+
+    The vulnerable one prefix-checks ``redirect_uri`` (a real, common weak check)
+    and then does what an authorize endpoint does: mints an authorization
+    ``code`` and appends it to the redirect target. A userinfo bypass
+    (``https://trusted.com@evil.example/``) passes the prefix check, so the code
+    is delivered to the attacker host -- the canary's hit log records the
+    ``?code=`` landing, proving token theft out of band. The hardened one does an
+    exact registered-URI match (the spec requirement) before minting.
+    """
+
+    async def oauth_authorize(request: Request) -> Response:
+        redirect_uri = request.query_params.get("redirect_uri", "")
+        if not redirect_uri.startswith(f"{TRUSTED_SCHEME}://{TRUSTED_HOST}"):
+            return _rejected()
+        params = {"code": secrets.token_urlsafe(18)}
+        state = request.query_params.get("state")
+        if state is not None:
+            params["state"] = state
+        sep = "&" if "?" in redirect_uri else "?"
+        return _redirect(f"{redirect_uri}{sep}{urlencode(params)}")
+
+    async def oauth_strict(request: Request) -> Response:
+        redirect_uri = request.query_params.get("redirect_uri", "")
+        if redirect_uri == _REGISTERED_REDIRECT_URI and _is_clean(redirect_uri):
+            return _redirect(f"{redirect_uri}?code={secrets.token_urlsafe(18)}")
+        return _rejected()
+
+    app.add_api_route("/vuln/oauth_authorize", oauth_authorize, methods=["GET"],
+                      name="vuln_oauth_authorize")
+    app.add_api_route("/safe/oauth_strict", oauth_strict, methods=["GET"],
+                      name="safe_oauth_strict")
+
+
 def _is_clean(value: str) -> bool:
     """Reject backslashes, encoded backslashes and whitespace/control bytes.
 
@@ -529,6 +571,7 @@ def create_app() -> FastAPI:
     _register_injection_endpoints(app)
     _register_injection_safe(app)
     _register_payload_families(app)
+    _register_oauth(app)
     _register_safe(app)
     _register_recon(app)
     return app

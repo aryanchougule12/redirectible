@@ -8,6 +8,7 @@ from rich.console import Console
 from rich.table import Table
 
 from ..engine.finding import Finding, Severity
+from .poc import impact_of
 
 
 class _SourceView(Protocol):
@@ -51,6 +52,7 @@ def summary_table(findings: list[Finding]) -> Table:
     table.add_column("Target", overflow="fold")
     table.add_column("Param")
     table.add_column("Surface")
+    table.add_column("Impact")
     table.add_column("Canary")
     table.add_column("Repro")
 
@@ -59,12 +61,15 @@ def summary_table(findings: list[Finding]) -> Table:
     )
     for f in ordered:
         style = _SEVERITY_STYLE.get(f.severity, "")
+        impact = impact_of(f)
+        impact_cell = impact.category.value + ("" if impact.proven else " (unconfirmed)")
         table.add_row(
             f"[{style}]{f.severity.label}[/{style}]" if style else f.severity.label,
             f.confidence_tier.name,
             f.target,
             f.param or "-",
             f.surface or "-",
+            impact_cell,
             "✓" if f.canary_seen else "-",
             "✓" if f.reproduced else "-",
         )

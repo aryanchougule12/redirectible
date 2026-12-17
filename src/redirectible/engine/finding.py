@@ -16,14 +16,10 @@ from typing import Any
 
 from pydantic import BaseModel, Field
 
+from .impact import AUTH_PARAMS, Impact
 from .verify import Tier
 
-#: Parameters where an open redirect is not merely a nuisance: the redirect
-#: target carries, or is returned to alongside, a credential or token, so
-#: sending a user off-site there can leak it (OAuth/SSO/SAML return flows).
-AUTH_PARAMS: frozenset[str] = frozenset(
-    {"redirect_uri", "redirecturi", "relaystate", "return", "returnurl", "callback", "state"}
-)
+__all__ = ["AUTH_PARAMS", "ChainHop", "Finding", "Severity", "classify_severity"]
 
 
 class Severity(IntEnum):
@@ -70,6 +66,9 @@ class Finding(BaseModel):
     final_host: str | None = None
     dangerous: bool = False
     severity: Severity
+    #: Concrete consequence of this finding (see :mod:`.impact`). Optional so
+    #: findings.json written before this field still validate.
+    impact: Impact | None = None
     reproduced: bool = False
     stop_reason: str = ""
     timestamp: datetime = Field(default_factory=lambda: datetime.now(UTC))

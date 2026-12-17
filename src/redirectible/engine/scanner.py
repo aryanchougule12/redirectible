@@ -21,6 +21,7 @@ from .canary_payload import nonce_payloads
 from .chain import ChainResult
 from .controls import baseline_control, negative_control
 from .finding import ChainHop, Finding, Severity, classify_severity
+from .impact import classify_impact
 from .inject import QUERY, Injection, extra_injections
 from .probe import Fetcher
 from .rank import generate_ranked
@@ -318,7 +319,7 @@ class Scanner:
             stop_reason=best_v.notes,
             injection=injection.label,
         )
-        return [finding]
+        return [finding.model_copy(update={"impact": classify_impact(finding)})]
 
     async def scan(self, targets: list[ScanTarget]) -> list[Finding]:
         """Scan every target concurrently; findings sorted by severity then tier."""
