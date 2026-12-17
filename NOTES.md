@@ -228,3 +228,34 @@ confidence.
 - L3 Playwright: package imports; **no Chromium binary in this sandbox**
   (`PLAYWRIGHT_DOWNLOAD_HOST=127.0.0.1:1`), so L3 reports SKIPPED by design.
 - Gate: ruff clean · mypy --strict **39 files** · **171 pytest passed**.
+
+## Step 5 — Discovery, evidence bundles, SARIF, scoped CLI
+
+- **discovery/** — `param_wordlist.py` (36 curated redirect params) + `discover()`
+  returning ranked `ParamCandidate`s (URL-valued > auth/SSO > present > wordlist).
+  Clean provider seam for Step 7 passive sources.
+- **report/** — per confirmed (L2+) finding a bundle
+  `findings/<host+path>__<param>__<class>/` with poc.md, request.http,
+  response.http, chain.json, repro.sh (+ canary_hit.json at L4, + screenshot.png
+  only if a real browser ran). Aggregates: findings.json (all findings),
+  report.sarif (SARIF 2.1.0, one result/finding, CWE-601/CWE-79 rules), rich
+  console summary table. **Bundle dirname folds in the endpoint path** so two
+  endpoints on one host never overwrite each other's evidence.
+- **engine/scope.py** — `Scope` (bare host = exact; `*.domain` = apex+subs),
+  `Scope.from_target` locks to the target host when no `--scope` file. `ScopedFetcher`
+  wraps the scheduler and **refuses an off-scope host before the inner fetch runs**
+  (never sent), logging every decision. Once-per-machine authorization ack stored
+  under `$REDIRECTIBLE_CONFIG_DIR`/`~/.config/redirectible/authorized.json`.
+- **cli.py** (typer, Annotated options) — `scan` (discovery or `--param`, `--scope`,
+  `--rate`→per-host interval, `--concurrency`, `--canary local|<url>`,
+  `--browser/--no-browser`, `--include-unscored`, `--max-candidates`,
+  `--trusted-base`, `--authorized`, `--out`), `verify`, `canary serve`, `lab serve`,
+  `bench` (Step 6 stub), `version`.
+- **verify() made canary-base aware** (new `canary_base` kwarg, default `http://canary`
+  preserves AsgiFetcher behaviour) so `--canary <url>` can follow a real deployed sink.
+- `--trusted-base` sets the origin the target's validator trusts (defaults to the
+  target's own origin); the lab trusts `trusted.com`, so scans/tests pass it.
+- Exit codes: off-scope target → 2; authorization declined → 3.
+- L3 Playwright still SKIPPED (Chromium binary absent; `--browser` bundle has no
+  screenshot.png, finding stays L4 via canary).
+- Gate: ruff clean · bare mypy **48 files** · **194 pytest passed** (171 + 23 new).

@@ -29,6 +29,7 @@ import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from enum import IntEnum, StrEnum
+from typing import Any
 from urllib.parse import urlencode, urlsplit
 
 from ..detect import extract_targets
@@ -82,6 +83,7 @@ class Verification:
     l3_outcome: L3Outcome = L3Outcome.NOT_ATTEMPTED
     canary_nonce: str | None = None
     canary_seen: bool = False
+    canary_hit: dict[str, Any] | None = None
     final_host: str | None = None
     dangerous: bool = False
     notes: str = ""
@@ -113,6 +115,7 @@ async def verify(
     sentinel: str = "https://trusted.com/__redirectible_sentinel__",
     canary_fetcher: Fetcher | None = None,
     canary_nonce: str | None = None,
+    canary_base: str = "http://canary",
     browser_check: BrowserCheck | None = None,
     max_hops: int = 10,
     headers: dict[str, str] | None = None,
@@ -149,6 +152,7 @@ async def verify(
 
     # --- L4: did the canary independently log our nonce? ------------------
     canary_seen = False
+    canary_hit: dict[str, Any] | None = None
     if (
         canary_fetcher is not None
         and canary_nonce is not None
@@ -161,15 +165,19 @@ async def verify(
         # stand in for its final navigation, carrying a Referer of the page that
         # issued the redirect (the lab endpoint). The sink records it.
         _, path = resolve_navigation(last.target, last.url)
-        await canary_fetcher.fetch(f"http://canary{path}", {"referer": last.url})
+        base = canary_base.rstrip("/")
+        await canary_fetcher.fetch(f"{base}{path}", {"referer": last.url})
         hits_resp = await canary_fetcher.fetch(
-            _build_url("http://canary/_hits", "nonce", canary_nonce)
+            _build_url(f"{base}/_hits", "nonce", canary_nonce)
         )
         try:
             body = json.loads(hits_resp.text)
         except json.JSONDecodeError:
             body = {}
         canary_seen = bool(body.get("seen"))
+        hits = body.get("hits") or []
+        if hits:
+            canary_hit = hits[-1]  # this nonce's recorded hit: the OOB proof line
     reached[Tier.L4_OOB_PROVEN] = canary_seen
 
     # --- L3: a real browser navigation (optional, guarded) ----------------
@@ -197,6 +205,7 @@ async def verify(
         l3_outcome=l3_outcome,
         canary_nonce=canary_nonce,
         canary_seen=canary_seen,
+        canary_hit=canary_hit,
         final_host=final.host if final else None,
         dangerous=dangerous,
         notes=chain.stop_reason.value,

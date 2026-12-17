@@ -12,6 +12,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from enum import IntEnum
+from typing import Any
 
 from pydantic import BaseModel, Field
 
@@ -62,6 +63,7 @@ class Finding(BaseModel):
     disagreement_score: int = 0
     canary_nonce: str | None = None
     canary_seen: bool = False
+    canary_hit: dict[str, Any] | None = None
     final_host: str | None = None
     dangerous: bool = False
     severity: Severity

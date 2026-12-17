@@ -1,13 +1,31 @@
 """Command-line entry point for redirectible.
 
-Subcommands are added as the framework grows (scan, verify, bench,
-canary serve). Step 1 ships only the app object so the console script
-resolves and the build is warning-free.
+Subcommands:
+
+* ``scan <url>``   -- discover params, probe, climb the ladder, write a report.
+* ``verify``       -- run one payload against one param and print its tier.
+* ``canary serve`` -- run the out-of-band canary sink as a real HTTP server.
+* ``lab serve``    -- run the ground-truth vulnerable lab as a real server.
+* ``bench``        -- (Step 6) score the engine against the lab manifest.
+* ``version``      -- print the installed version.
+
+Every active request is scope-gated (see :mod:`redirectible.engine.scope`) and
+the first active scan on a machine must acknowledge authorized use.
 """
 
 from __future__ import annotations
 
+import asyncio
+from contextlib import AsyncExitStack
+from pathlib import Path
+from typing import TYPE_CHECKING, Annotated
+
 import typer
+
+if TYPE_CHECKING:
+    from .engine.finding import Finding
+    from .engine.probe import Fetcher
+    from .engine.scope import Scope, ScopedFetcher
 
 app = typer.Typer(
     name="redirectible",
@@ -15,10 +33,333 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 
+_DEFAULT_RATE = 5.0
+_DEFAULT_CONCURRENCY = 8
+_DEFAULT_MAX_CANDIDATES = 25
 
-@app.callback()
-def main() -> None:
-    """Parser-differential open redirect detection framework."""
+
+# --- test seams: construction of the real network fetchers ------------------
+# Tests override these to drive the CLI against the in-process lab/sink.
+
+
+async def build_target_fetcher(url: str, stack: AsyncExitStack) -> Fetcher:
+    """Build the raw (unscoped) fetcher for the target. Overridden in tests."""
+    import httpx
+
+    from .engine.probe import HttpxFetcher
+
+    client = await stack.enter_async_context(
+        httpx.AsyncClient(follow_redirects=False, timeout=15.0)
+    )
+    return HttpxFetcher(client)
+
+
+async def build_canary(
+    canary: str, stack: AsyncExitStack
+) -> tuple[Fetcher | None, str, str]:
+    """Return (canary fetcher, canary host, canary base URL) for ``--canary``."""
+    from urllib.parse import urlsplit
+
+    from .canary.sink import create_sink_app
+    from .engine.probe import AsgiFetcher, HttpxFetcher
+    from .lab.manifest import CANARY_HOST
+
+    if canary == "local":
+        return AsgiFetcher(create_sink_app(), "canary"), CANARY_HOST, "http://canary"
+
+    import httpx
+
+    parts = urlsplit(canary)
+    host = parts.hostname
+    if not host:
+        raise typer.BadParameter(f"--canary {canary!r} is not 'local' or a URL")
+    client = await stack.enter_async_context(
+        httpx.AsyncClient(follow_redirects=False, timeout=15.0)
+    )
+    base = f"{parts.scheme or 'https'}://{parts.netloc}"
+    return HttpxFetcher(client), host, base
+
+
+# --- shared helpers ---------------------------------------------------------
+
+
+def _load_scope(url: str, scope_file: Path | None) -> Scope:
+    from .engine.scope import Scope
+
+    if scope_file is not None:
+        return Scope.from_file(scope_file)
+    return Scope.from_target(url)
+
+
+def _scoped(
+    raw: Fetcher, scope: Scope, *, rate: float, concurrency: int
+) -> ScopedFetcher:
+    from .engine.probe import ProbeConfig, ProbeScheduler
+    from .engine.scope import ScopedFetcher
+
+    interval = (1.0 / rate) if rate > 0 else 0.0
+    sched = ProbeScheduler(
+        raw, ProbeConfig(concurrency=concurrency, per_host_interval=interval)
+    )
+    return ScopedFetcher(sched, scope)
+
+
+def _ensure_authorized(authorized: bool, target_host: str) -> None:
+    from .engine.scope import authorization_recorded, record_authorization
+
+    if authorization_recorded():
+        return
+    if authorized:
+        record_authorization()
+        return
+    typer.echo(
+        "redirectible sends live requests to the target. Only scan systems you "
+        "are authorized to test (your own, a lab, or an in-scope BBP/VDP target)."
+    )
+    if not typer.confirm(f"Confirm you are authorized to actively test {target_host}?"):
+        typer.echo("Aborted: authorization not confirmed.")
+        raise typer.Exit(3)
+    record_authorization()
+
+
+def _resolve_params(
+    url: str,
+    params: list[str] | None,
+    *,
+    include_unscored: bool,
+    max_candidates: int,
+) -> list[str | None]:
+    if params:
+        return list(params)
+    from .discovery import Priority, discover
+
+    out: list[str | None] = []
+    for cand in discover(url):
+        scored = cand.present or cand.priority in (Priority.AUTH, Priority.URL_VALUED)
+        if not scored and not include_unscored:
+            continue
+        out.append(cand.name)
+        if len(out) >= max_candidates:
+            break
+    return out
+
+
+# --- scan -------------------------------------------------------------------
+
+
+async def _run_scan(
+    url: str,
+    params: list[str] | None,
+    *,
+    scope_file: Path | None,
+    rate: float,
+    concurrency: int,
+    canary: str,
+    browser: bool,
+    include_unscored: bool,
+    max_candidates: int,
+    trusted_base_url: str | None,
+    out: Path,
+) -> tuple[list[Finding], ScopedFetcher]:
+    from urllib.parse import urlsplit
+
+    from .differential.origin import Origin
+    from .engine.scanner import Scanner, ScanTarget
+    from .engine.scope import ScopeViolation
+    from .report import render_summary, write_report
+
+    scope = _load_scope(url, scope_file)
+    if not scope.allows(url):
+        typer.echo(
+            f"Refused: target host {urlsplit(url).hostname!r} is out of scope "
+            f"({scope.describe()}). No request sent."
+        )
+        raise typer.Exit(2)
+
+    _ensure_authorized(_authorized_flag.get(), urlsplit(url).hostname or url)
+
+    param_list = _resolve_params(
+        url, params, include_unscored=include_unscored, max_candidates=max_candidates
+    )
+    parts = urlsplit(url)
+    if not parts.scheme or not parts.hostname:
+        raise typer.BadParameter(f"{url!r} is not an absolute http(s) URL")
+    # The origin the target's validator treats as trusted. Defaults to the
+    # target's own origin; override when the app allowlists a different
+    # canonical domain (common for SSO/login hosts and the ground-truth lab).
+    if trusted_base_url:
+        tb = urlsplit(trusted_base_url)
+        if not tb.scheme or not tb.hostname:
+            raise typer.BadParameter(f"--trusted-base {trusted_base_url!r} is not a URL")
+        trusted_base = Origin(tb.scheme, tb.hostname, tb.port)
+    else:
+        trusted_base = Origin(parts.scheme, parts.hostname, parts.port)
+
+    async with AsyncExitStack() as stack:
+        raw = await build_target_fetcher(url, stack)
+        scoped = _scoped(raw, scope, rate=rate, concurrency=concurrency)
+        canary_fetcher, canary_host, canary_base = await build_canary(canary, stack)
+
+        check = None
+        if browser:
+            from .engine.browser_verify import browser_check
+
+            check = browser_check
+
+        scanner = Scanner(
+            lab_fetcher=scoped,
+            canary_host=canary_host,
+            canary_fetcher=canary_fetcher,
+            canary_base=canary_base,
+            browser_check=check,
+        )
+        targets = [ScanTarget(url, p, trusted_base) for p in param_list]
+        try:
+            findings = await scanner.scan(targets)
+        except ScopeViolation as exc:  # a chain hop tried to leave scope
+            typer.echo(f"Refused mid-scan: {exc}")
+            raise typer.Exit(2) from exc
+
+    write_report(findings, out)
+    render_summary(findings)
+    return findings, scoped
+
+
+@app.command()
+def scan(
+    url: Annotated[str, typer.Argument(help="Absolute http(s) URL to scan.")],
+    param: Annotated[
+        list[str] | None,
+        typer.Option("--param", "-p", help="Param to test (repeatable); default: discovery."),
+    ] = None,
+    scope: Annotated[
+        Path | None,
+        typer.Option("--scope", help="Scope file (one host per line; *.domain allowed)."),
+    ] = None,
+    rate: Annotated[
+        float, typer.Option("--rate", help="Max requests/second per host.")
+    ] = _DEFAULT_RATE,
+    concurrency: Annotated[
+        int, typer.Option("--concurrency", help="Concurrent in-flight requests.")
+    ] = _DEFAULT_CONCURRENCY,
+    out: Annotated[
+        Path, typer.Option("--out", help="Output report directory.")
+    ] = Path("redirectible-report"),
+    canary: Annotated[
+        str, typer.Option("--canary", help="'local' (in-process sink) or a canary base URL.")
+    ] = "local",
+    browser: Annotated[
+        bool, typer.Option("--browser/--no-browser", help="Attach the L3 browser check.")
+    ] = False,
+    include_unscored: Annotated[
+        bool, typer.Option("--include-unscored", help="Also probe speculative wordlist params.")
+    ] = False,
+    max_candidates: Annotated[
+        int, typer.Option("--max-candidates", help="Cap discovered params.")
+    ] = _DEFAULT_MAX_CANDIDATES,
+    trusted_base: Annotated[
+        str | None,
+        typer.Option("--trusted-base", help="Origin the validator trusts; default: target."),
+    ] = None,
+    authorized: Annotated[
+        bool, typer.Option("--authorized", help="Acknowledge authorized use (skips the prompt).")
+    ] = False,
+) -> None:
+    """Scan URL for parser-differential open redirects and write a report."""
+    _authorized_flag.set(authorized)
+    asyncio.run(
+        _run_scan(
+            url,
+            param,
+            scope_file=scope,
+            rate=rate,
+            concurrency=concurrency,
+            canary=canary,
+            browser=browser,
+            include_unscored=include_unscored,
+            max_candidates=max_candidates,
+            trusted_base_url=trusted_base,
+            out=out,
+        )
+    )
+    typer.echo(f"\nReport written to {out}/")
+
+
+# --- verify -----------------------------------------------------------------
+
+
+async def _run_verify(url: str, param: str | None, payload: str) -> str:
+    from .canary.sink import mint_nonce
+    from .engine.scope import Scope
+    from .engine.verify import verify
+
+    scope = Scope.from_target(url)
+    async with AsyncExitStack() as stack:
+        raw = await build_target_fetcher(url, stack)
+        scoped = _scoped(raw, scope, rate=_DEFAULT_RATE, concurrency=1)
+        canary_fetcher, canary_host, canary_base = await build_canary("local", stack)
+        result = await verify(
+            scoped,
+            url,
+            param,
+            payload,
+            canary_host,
+            canary_fetcher=canary_fetcher,
+            canary_nonce=mint_nonce(),
+            canary_base=canary_base,
+        )
+    return result.tier.name
+
+
+@app.command()
+def verify(
+    url: Annotated[str, typer.Argument(help="Absolute http(s) URL.")],
+    param: Annotated[str, typer.Option("--param", "-p", help="Parameter to test.")],
+    payload: Annotated[str, typer.Option("--payload", help="Payload value to send.")],
+) -> None:
+    """Run one payload against one parameter and print the confidence tier."""
+    tier = asyncio.run(_run_verify(url, param, payload))
+    typer.echo(tier)
+
+
+# --- servers ----------------------------------------------------------------
+
+canary_app = typer.Typer(help="Out-of-band canary sink.")
+lab_app = typer.Typer(help="Ground-truth vulnerable lab.")
+app.add_typer(canary_app, name="canary")
+app.add_typer(lab_app, name="lab")
+
+
+@canary_app.command("serve")
+def canary_serve(
+    port: Annotated[int, typer.Option("--port", help="Port to listen on.")] = 8099,
+    host: Annotated[str, typer.Option("--host", help="Address to bind.")] = "127.0.0.1",
+) -> None:
+    """Serve the canary sink (records out-of-band hits by nonce)."""
+    import uvicorn
+
+    from .canary.sink import create_sink_app
+
+    uvicorn.run(create_sink_app(), host=host, port=port, log_level="warning")
+
+
+@lab_app.command("serve")
+def lab_serve(
+    port: Annotated[int, typer.Option("--port", help="Port to listen on.")] = 8080,
+    host: Annotated[str, typer.Option("--host", help="Address to bind.")] = "127.0.0.1",
+) -> None:
+    """Serve the ground-truth vulnerable lab (for local testing only)."""
+    import uvicorn
+
+    from .lab.app import create_app
+
+    uvicorn.run(create_app(), host=host, port=port, log_level="warning")
+
+
+@app.command()
+def bench() -> None:
+    """Score the engine against the lab manifest (implemented in Step 6)."""
+    typer.echo("bench: not yet implemented (Step 6).")
 
 
 @app.command()
@@ -27,6 +368,22 @@ def version() -> None:
     from importlib.metadata import version as _version
 
     typer.echo(_version("redirectible"))
+
+
+# A tiny module-global so the scan command can pass its --authorized flag into
+# the async runner without threading it through every helper signature.
+class _Flag:
+    def __init__(self) -> None:
+        self._v = False
+
+    def set(self, v: bool) -> None:
+        self._v = v
+
+    def get(self) -> bool:
+        return self._v
+
+
+_authorized_flag = _Flag()
 
 
 if __name__ == "__main__":

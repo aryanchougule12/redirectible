@@ -121,6 +121,7 @@ class Scanner:
     lab_fetcher: Fetcher
     canary_host: str
     canary_fetcher: Fetcher | None = None
+    canary_base: str = "http://canary"
     browser_check: BrowserCheck | None = None
     max_hops: int = 10
 
@@ -135,6 +136,7 @@ class Scanner:
             self.canary_host,
             canary_fetcher=self.canary_fetcher if use_canary else None,
             canary_nonce=c.nonce if use_canary else None,
+            canary_base=self.canary_base,
             browser_check=self.browser_check,
             max_hops=self.max_hops,
             headers=headers,
@@ -204,6 +206,7 @@ class Scanner:
             disagreement_score=best_c.result.disagreement_score,
             canary_nonce=best_v.canary_nonce,
             canary_seen=best_v.canary_seen,
+            canary_hit=best_v.canary_hit,
             final_host=best_v.final_host,
             dangerous=xss,
             severity=severity,

@@ -1,0 +1,191 @@
+"""CLI tests: scan/verify/version plus the scope and authorization gates.
+
+The target fetcher is monkeypatched to the in-process lab so no network is
+touched; the canary defaults to the in-process sink. ``--trusted-base`` points
+the engine at the origin the lab's validators trust (``trusted.com``).
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from contextlib import AsyncExitStack
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+import redirectible.cli as cli
+from redirectible.engine.probe import AsgiFetcher, Fetcher
+from redirectible.lab.app import create_app
+
+LAB_URL = "http://lab.test/vuln/startswith"
+TRUSTED = "https://trusted.com"
+
+
+class _CountingTarget:
+    """Wraps the lab fetcher and counts how many were constructed."""
+
+    built = 0
+
+
+@pytest.fixture
+def runner() -> CliRunner:
+    return CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def isolate_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Fresh, empty authorization state for every test.
+    monkeypatch.setenv("REDIRECTIBLE_CONFIG_DIR", str(tmp_path / "cfg"))
+
+
+@pytest.fixture
+def lab_target(monkeypatch: pytest.MonkeyPatch) -> Iterator[_CountingTarget]:
+    counter = _CountingTarget()
+    counter.built = 0
+
+    async def fake_target(url: str, stack: AsyncExitStack) -> Fetcher:
+        counter.built += 1
+        return AsgiFetcher(create_app(), "lab.test")
+
+    monkeypatch.setattr(cli, "build_target_fetcher", fake_target)
+    yield counter
+
+
+def test_version(runner: CliRunner) -> None:
+    from importlib.metadata import version as _v
+
+    res = runner.invoke(cli.app, ["version"])
+    assert res.exit_code == 0
+    assert res.stdout.strip() == _v("redirectible")
+
+
+def test_scan_lab_produces_findings_and_bundle(
+    runner: CliRunner, lab_target: _CountingTarget, tmp_path: Path
+) -> None:
+    out = tmp_path / "report"
+    res = runner.invoke(
+        cli.app,
+        [
+            "scan", LAB_URL,
+            "--param", "next",
+            "--trusted-base", TRUSTED,
+            "--authorized",
+            "--rate", "0",
+            "--out", str(out),
+        ],
+    )
+    assert res.exit_code == 0, res.stdout
+    assert lab_target.built == 1
+    findings_dir = out / "findings"
+    assert findings_dir.is_dir()
+    bundles = list(findings_dir.iterdir())
+    assert len(bundles) >= 1
+    assert (out / "findings.json").is_file()
+    assert (out / "report.sarif").is_file()
+    assert "confirmed" in res.stdout
+
+
+def test_scan_discovery_default_finds_present_param(
+    runner: CliRunner, lab_target: _CountingTarget, tmp_path: Path
+) -> None:
+    out = tmp_path / "report"
+    res = runner.invoke(
+        cli.app,
+        [
+            "scan", "http://lab.test/vuln/startswith?next=/x",
+            "--trusted-base", TRUSTED,
+            "--authorized",
+            "--rate", "0",
+            "--max-candidates", "5",
+            "--out", str(out),
+        ],
+    )
+    assert res.exit_code == 0, res.stdout
+    assert (out / "findings").is_dir()
+
+
+def test_verify_prints_tier(runner: CliRunner, lab_target: _CountingTarget) -> None:
+    res = runner.invoke(
+        cli.app,
+        [
+            "verify", LAB_URL,
+            "--param", "next",
+            "--payload", "https://trusted.com@evil.example/x",
+        ],
+    )
+    assert res.exit_code == 0, res.stdout
+    assert res.stdout.strip() in {"L2_CHAIN", "L4_OOB_PROVEN", "L1_HEADER"}
+
+
+def test_scope_gate_refuses_off_scope_target(
+    runner: CliRunner, lab_target: _CountingTarget, tmp_path: Path
+) -> None:
+    scope_file = tmp_path / "scope.txt"
+    scope_file.write_text("good.com\n")
+    res = runner.invoke(
+        cli.app,
+        [
+            "scan", "https://evil.example/x",
+            "--scope", str(scope_file),
+            "--authorized",
+            "--rate", "0",
+        ],
+    )
+    assert res.exit_code == 2
+    assert "out of scope" in res.stdout
+    assert "No request sent" in res.stdout
+    # The decisive guarantee: no fetcher was even constructed.
+    assert lab_target.built == 0
+
+
+def test_auth_gate_blocks_without_ack(
+    runner: CliRunner, lab_target: _CountingTarget
+) -> None:
+    res = runner.invoke(
+        cli.app,
+        ["scan", LAB_URL, "--param", "next", "--trusted-base", TRUSTED, "--rate", "0"],
+        input="n\n",
+    )
+    assert res.exit_code == 3
+    assert "Aborted" in res.stdout
+    assert lab_target.built == 0
+
+
+def test_auth_gate_proceeds_with_flag_and_persists(
+    runner: CliRunner, lab_target: _CountingTarget, tmp_path: Path
+) -> None:
+    from redirectible.engine.scope import authorization_recorded
+
+    assert authorization_recorded() is False
+    res = runner.invoke(
+        cli.app,
+        [
+            "scan", LAB_URL, "--param", "next", "--trusted-base", TRUSTED,
+            "--authorized", "--rate", "0", "--out", str(tmp_path / "r"),
+        ],
+    )
+    assert res.exit_code == 0, res.stdout
+    assert authorization_recorded() is True  # recorded once for the machine
+
+
+@pytest.mark.parametrize("flag", ["--no-browser", "--browser"])
+def test_scan_browser_toggle(
+    runner: CliRunner, lab_target: _CountingTarget, tmp_path: Path, flag: str
+) -> None:
+    res = runner.invoke(
+        cli.app,
+        [
+            "scan", LAB_URL, "--param", "next", "--trusted-base", TRUSTED,
+            "--authorized", "--rate", "0", flag, "--out", str(tmp_path / f"r{flag}"),
+        ],
+    )
+    # --browser attaches the L3 check, which degrades to SKIPPED without
+    # Chromium; both modes must complete cleanly.
+    assert res.exit_code == 0, res.stdout
+
+
+def test_bench_is_stubbed(runner: CliRunner) -> None:
+    res = runner.invoke(cli.app, ["bench"])
+    assert res.exit_code == 0
+    assert "Step 6" in res.stdout
