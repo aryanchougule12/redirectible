@@ -22,12 +22,14 @@ from redirectible.benchmark import (
 )
 from redirectible.lab.manifest import MANIFEST
 
-#: The published recall baseline (also the CI regression threshold). All nine
-#: validator idioms, the five sink mechanisms and the five Part 2 injection
-#: surfaces (path, POST body, reflected header, HPP, array) confirm at L2+; only
+#: The published recall baseline (also the CI regression threshold). All
+#: validator idioms, the five sink mechanisms, the five Part 2 injection
+#: surfaces (path, POST body, reflected header, HPP, array) and the two Part 3
+#: payload families (IPv4-literal, Unicode-normalization) confirm at L2+; only
 #: the two client-side JS sinks need a real browser (L3) and are not confirmed
-#: here. Raised from 0.875 (14/16) when the injection surfaces landed: 19/21.
-BASELINE_RECALL = 0.9
+#: here. Raised from 0.875 (14/16) -> 0.9 (19/21, injection surfaces) ->
+#: 0.91 (21/23, payload families).
+BASELINE_RECALL = 0.91
 
 
 @pytest.fixture
@@ -38,15 +40,15 @@ async def result() -> BenchmarkResult:
 def test_counts_match_manifest(result: BenchmarkResult) -> None:
     vuln = sum(1 for e in MANIFEST if e.expected == "vuln")
     safe = sum(1 for e in MANIFEST if e.expected == "safe")
-    assert result.total_endpoints == len(MANIFEST) == 34
-    assert result.vuln_total == vuln == 21
-    assert result.safe_total == safe == 13
+    assert result.total_endpoints == len(MANIFEST) == 38
+    assert result.vuln_total == vuln == 23
+    assert result.safe_total == safe == 15
     assert len(result.endpoints) == len(MANIFEST)
 
 
 def test_recall_meets_baseline(result: BenchmarkResult) -> None:
     assert result.recall >= BASELINE_RECALL
-    assert result.vuln_confirmed == 19
+    assert result.vuln_confirmed == 21
 
 
 def test_zero_false_positives(result: BenchmarkResult) -> None:

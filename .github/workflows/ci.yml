@@ -37,4 +37,4 @@ jobs:
       - name: Benchmark regression gate
         # Fails the build if recall drops below the measured baseline or any
         # false positive (a finding on a safe endpoint) appears.
-        run: redirectible bench --min-recall 0.9 --max-fp 0
+        run: redirectible bench --min-recall 0.91 --max-fp 0

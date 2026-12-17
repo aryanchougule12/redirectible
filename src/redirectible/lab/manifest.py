@@ -19,6 +19,10 @@ from typing import Literal
 #: The attacker host every bypass payload injects.
 CANARY_HOST = "evil.example"
 
+#: The attacker IP the IPv4-literal family targets (RFC 5737 TEST-NET-1). The
+#: canary sink answers for it too, so an IP-encoded bypass confirms out of band.
+CANARY_IP = "192.0.2.1"
+
 Expected = Literal["vuln", "safe"]
 
 
@@ -146,6 +150,30 @@ MANIFEST: tuple[LabEndpoint, ...] = (
         "array_param", "https://trusted.com.evil.example",
         note="Reads the bracketed 'next[]' array key.",
         inject="query_array",
+    ),
+    # --- vulnerable: payload families (Part 3) -----------------------------
+    LabEndpoint(
+        "/vuln/ip_numeric", "to", "vuln", "numeric_or_trusted_host", "location",
+        "ip_dword", "https://3221225985/",
+        note="Allows an all-digit host as an 'internal id'; the browser reads "
+        "the decimal-dword form as the public IP 192.0.2.1.",
+    ),
+    LabEndpoint(
+        "/vuln/unicode_denylist", "url", "vuln", None, "location",
+        "unicode_dot", "https://trusted.com@evil。example",
+        note="ASCII-substring denylist of the known-bad host; a U+3002 full "
+        "stop slips past and the browser normalises it back to evil.example.",
+    ),
+    # --- safe: payload-family counterparts (Part 3) ------------------------
+    LabEndpoint(
+        "/safe/ip_canonical", "to", "safe", None, "location",
+        "ip_canonicalized_allowlist", None,
+        note="Canonicalises alternate IPv4 literals before the allowlist.",
+    ),
+    LabEndpoint(
+        "/safe/unicode_idna", "url", "safe", None, "location",
+        "idna_normalized_allowlist", None,
+        note="IDNA-normalises the host (U+3002 -> '.') before the allowlist.",
     ),
     # --- safe: injection-surface counterparts (Part 2) ---------------------
     LabEndpoint(

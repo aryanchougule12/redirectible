@@ -111,8 +111,15 @@ def _merge_headers(
     return {**(base or {}), **extra}
 
 
-def _reaches_canary(origin: Origin | None, canary_host: str) -> bool:
-    return origin is not None and origin.host == normalize_host(canary_host)
+def _reaches_canary(
+    origin: Origin | None, canary_host: str, canary_ip: str | None = None
+) -> bool:
+    if origin is None:
+        return False
+    if origin.host == normalize_host(canary_host):
+        return True
+    # IPv4-literal payloads canonicalise to the canary IP, not the canary host.
+    return canary_ip is not None and origin.host == normalize_host(canary_ip)
 
 
 async def verify(
@@ -126,6 +133,7 @@ async def verify(
     canary_fetcher: Fetcher | None = None,
     canary_nonce: str | None = None,
     canary_base: str = "http://canary",
+    canary_ip: str | None = None,
     browser_check: BrowserCheck | None = None,
     max_hops: int = 10,
     headers: dict[str, str] | None = None,
@@ -166,7 +174,7 @@ async def verify(
     l1_surfaces: list[str] = []
     for detected in targets_payload:
         origin = resolve_origin(detected.target, payload_url)
-        if _reaches_canary(origin, canary_host):
+        if _reaches_canary(origin, canary_host, canary_ip):
             l1_surfaces.append(detected.surface.value)
     reached[Tier.L1_HEADER] = bool(l1_surfaces)
 
@@ -177,7 +185,7 @@ async def verify(
     final = chain.final_origin
     dangerous = final is not None and final.is_dangerous_scheme
     followed = chain.stop_reason == StopReason.OFF_SITE
-    reached[Tier.L2_CHAIN] = followed and _reaches_canary(final, canary_host)
+    reached[Tier.L2_CHAIN] = followed and _reaches_canary(final, canary_host, canary_ip)
 
     # --- L4: did the canary independently log our nonce? ------------------
     canary_seen = False
@@ -217,7 +225,13 @@ async def verify(
         if (
             result.outcome == L3Outcome.PASSED
             and result.final_host is not None
-            and normalize_host(result.final_host) == normalize_host(canary_host)
+            and (
+                normalize_host(result.final_host) == normalize_host(canary_host)
+                or (
+                    canary_ip is not None
+                    and normalize_host(result.final_host) == normalize_host(canary_ip)
+                )
+            )
         ):
             reached[Tier.L3_BROWSER] = True
 

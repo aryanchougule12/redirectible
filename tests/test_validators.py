@@ -15,10 +15,10 @@ HOST = "trusted.com"
 SCHEME = "https"
 
 
-def test_panel_is_ten_unique_named_validators() -> None:
+def test_panel_is_eleven_unique_named_validators() -> None:
     names = [v.name for v in PANEL]
     assert len(names) == len(set(names))
-    assert len(PANEL) == 10
+    assert len(PANEL) == 11
 
 
 def test_every_validator_has_emulated_code() -> None:
@@ -86,3 +86,15 @@ def test_denylist_scheme_separator() -> None:
     assert v.allows("https:/evil.com", HOST, SCHEME) is True
     # A fully-absolute off-site URL contains "://" and is blocked.
     assert v.allows("https://evil.com", HOST, SCHEME) is False
+
+
+def test_numeric_host_bypassed_by_decimal_dword() -> None:
+    v = V["numeric_or_trusted_host"]
+    # A decimal-dword IPv4 is an all-digit hostname, allowed as an "internal id".
+    assert v.allows("https://3221225985/", HOST, SCHEME) is True
+    # The trusted host is allowed; a normal off-site host and the dotted/hex
+    # IPv4 forms (not all-digit) are rejected.
+    assert v.allows("https://trusted.com/next", HOST, SCHEME) is True
+    assert v.allows("https://evil.com", HOST, SCHEME) is False
+    assert v.allows("https://192.0.2.1/", HOST, SCHEME) is False
+    assert v.allows("https://0xC0000201/", HOST, SCHEME) is False

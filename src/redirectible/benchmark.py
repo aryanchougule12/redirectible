@@ -30,7 +30,7 @@ from .engine.probe import AsgiFetcher, Fetcher, ProbeConfig, ProbeScheduler
 from .engine.scanner import Scanner, ScanTarget
 from .engine.verify import Tier
 from .lab.app import create_app
-from .lab.manifest import CANARY_HOST, MANIFEST
+from .lab.manifest import CANARY_HOST, CANARY_IP, MANIFEST
 
 #: The origin the lab's validators are written to trust.
 TRUSTED_BASE = Origin("https", "trusted.com", None)
@@ -137,7 +137,9 @@ async def run_benchmark() -> BenchmarkResult:
     canary = _CountingFetcher(
         ProbeScheduler(AsgiFetcher(create_sink_app(), "canary"), no_delay)
     )
-    scanner = Scanner(lab_fetcher=lab, canary_host=CANARY_HOST, canary_fetcher=canary)
+    scanner = Scanner(
+        lab_fetcher=lab, canary_host=CANARY_HOST, canary_fetcher=canary, canary_ip=CANARY_IP
+    )
     findings = await scanner.scan(_targets())
     index = _index_findings(findings)
 

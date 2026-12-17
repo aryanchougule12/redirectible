@@ -85,6 +85,16 @@ def _decode_once_startswith(url: str, host: str, scheme: str) -> bool:
     return unquote(url).startswith(f"{scheme}://{host}")
 
 
+def _numeric_or_trusted_host(url: str, host: str, scheme: str) -> bool:
+    # Allow the trusted host, or a purely numeric host treated as an "internal
+    # service id". A decimal-dword IPv4 (e.g. 3221225985) is all-digits, so it
+    # is wrongly allowed -- and the browser parses it as a public IP address.
+    hostname = urlparse(url).hostname
+    if hostname is None:
+        return False
+    return hostname == host or hostname.isdigit()
+
+
 # --- denylist idioms --------------------------------------------------------
 
 
@@ -174,5 +184,11 @@ PANEL: tuple[Validator, ...] = (
         "denylist",
         'if "://" in url: block()',
         _denylist_scheme_separator,
+    ),
+    Validator(
+        "numeric_or_trusted_host",
+        "allowlist",
+        'h := urlparse(url).hostname; h == "trusted.com" or h.isdigit()',
+        _numeric_or_trusted_host,
     ),
 )
