@@ -70,6 +70,7 @@ EXPECTED_TIER: dict[str, Tier] = {
     # canary host), so each is observed out-of-band (L4).
     "/vuln/ip_numeric": Tier.L4_OOB_PROVEN,
     "/vuln/unicode_denylist": Tier.L4_OOB_PROVEN,
+    "/vuln/oauth_authorize": Tier.L4_OOB_PROVEN,
 }
 
 
@@ -226,6 +227,24 @@ async def test_sink_dangerous_escalates_to_xss() -> None:
     assert f.severity >= Severity.HIGH
     assert f.severity is Severity.CRITICAL  # javascript: is code execution
     assert f.surface == "js_sink"
+
+
+async def test_oauth_authorize_proves_code_theft() -> None:
+    # The weak authorize endpoint mints a code and appends it to the bypassed
+    # redirect_uri; the canary sink independently logs ?code= landing on the
+    # attacker host, so the impact is proven OAuth code theft, not inferred.
+    e = _endpoint("/vuln/oauth_authorize")
+    findings = await _scanner().scan_param(_entry(e), e.param, TRUSTED_BASE)
+    assert findings
+    f = findings[0]
+    assert f.confidence_tier == Tier.L4_OOB_PROVEN
+    assert f.severity >= Severity.HIGH
+    assert f.impact is not None
+    assert f.impact.category.value == "oauth_code_theft"
+    assert f.impact.proven is True
+    assert "code" in f.impact.leaked_params
+    # The proof is the canary's own hit log, not the finding's assertion.
+    assert f.canary_hit is not None and "code=" in f.canary_hit["query"]
 
 
 async def test_negative_control_suppresses_misfiring_detector() -> None:

@@ -164,6 +164,21 @@ MANIFEST: tuple[LabEndpoint, ...] = (
         note="ASCII-substring denylist of the known-bad host; a U+3002 full "
         "stop slips past and the browser normalises it back to evil.example.",
     ),
+    # --- vulnerable: OAuth impact (Part 4) ---------------------------------
+    LabEndpoint(
+        "/vuln/oauth_authorize", "redirect_uri", "vuln", "oauth_redirect_uri_prefix",
+        "location", "oauth_code_theft", "https://trusted.com@evil.example/",
+        note="Weak OAuth authorize endpoint: prefix-checks redirect_uri, then "
+        "mints a 'code' and appends it -- a userinfo bypass delivers the code "
+        "to the attacker host (canary logs ?code=...).",
+    ),
+    # --- safe: OAuth impact counterpart (Part 4) ---------------------------
+    LabEndpoint(
+        "/safe/oauth_strict", "redirect_uri", "safe", None, "location",
+        "exact_registered_uri", None,
+        note="Exact registered-redirect-URI match (the OAuth spec requirement) "
+        "before minting a code.",
+    ),
     # --- safe: payload-family counterparts (Part 3) ------------------------
     LabEndpoint(
         "/safe/ip_canonical", "to", "safe", None, "location",

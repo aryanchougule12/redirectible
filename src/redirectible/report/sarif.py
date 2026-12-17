@@ -12,7 +12,7 @@ from importlib.metadata import PackageNotFoundError, version
 from typing import Any
 
 from ..engine.finding import Finding, Severity
-from .poc import cwe_for
+from .poc import cwe_for, impact_of
 
 SARIF_SCHEMA = "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json"
 SARIF_VERSION = "2.1.0"
@@ -52,6 +52,7 @@ def _tool_version() -> str:
 
 def _result(finding: Finding) -> dict[str, Any]:
     rule_id = cwe_for(finding)
+    impact = impact_of(finding)
     return {
         "ruleId": rule_id,
         "level": _LEVEL[finding.severity],
@@ -79,6 +80,10 @@ def _result(finding: Finding) -> dict[str, Any]:
             "canaryNonce": finding.canary_nonce,
             "fooledValidators": list(finding.fooled_validators),
             "reproduced": finding.reproduced,
+            "impact": impact.category.value,
+            "impactProven": impact.proven,
+            "oauthFlow": impact.oauth_flow,
+            "leakedParams": list(impact.leaked_params),
         },
     }
 

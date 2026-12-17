@@ -10,6 +10,7 @@ did not establish.
 from __future__ import annotations
 
 from ..engine.finding import AUTH_PARAMS, Finding, Severity
+from ..engine.impact import Impact, classify_impact
 from ..engine.verify import Tier
 
 #: Open redirect is CWE-601; a dangerous-scheme reflection that executes is XSS.
@@ -19,6 +20,17 @@ CWE_XSS = "CWE-79"
 
 def cwe_for(finding: Finding) -> str:
     return CWE_XSS if finding.dangerous else CWE_OPEN_REDIRECT
+
+
+def impact_of(finding: Finding) -> Impact:
+    """The finding's stored impact, recomputed if absent (older findings.json)."""
+    return finding.impact or classify_impact(finding)
+
+
+def _impact_block(finding: Finding) -> str:
+    impact = impact_of(finding)
+    status = "**Proven by this scan.**" if impact.proven else "**Manual verification required.**"
+    return f"**Impact:** {impact.headline}\n\n{impact.detail}\n\n{status}"
 
 
 def severity_rationale(finding: Finding) -> str:
@@ -118,6 +130,10 @@ def render_poc(finding: Finding) -> str:
 {severity_rationale(finding)}
 
 {_proof_line(finding)}
+
+## Impact
+
+{_impact_block(finding)}
 
 ## Payload
 
