@@ -28,8 +28,11 @@ from redirectible.engine.rank import generate_ranked
 from redirectible.lab.app import PARTNER_REDIRECT, create_app
 from redirectible.lab.manifest import (
     CANARY_HOST,
+    FUZZ_MANIFEST,
     MANIFEST,
     LabEndpoint,
+    fuzz_safe_endpoints,
+    fuzz_vuln_endpoints,
     safe_endpoints,
     vuln_endpoints,
 )
@@ -318,3 +321,56 @@ async def test_dangerous_sink_reflects_a_dangerous_scheme() -> None:
     assert target == "javascript:alert(1)"
     origin = resolve_origin(target or "", BASE_URL)
     assert origin is not None and origin.is_dangerous_scheme
+
+
+# --- Step 9: fuzz-only ground truth -----------------------------------------
+
+
+def test_fuzz_manifest_is_all_fuzz_only_paramless_and_registered() -> None:
+    # Every fuzz-only row must be flagged, kept out of the default manifest, and
+    # linked by its *bare* path (no redirect-shaped query param) so the crawler
+    # discovers it paramless.
+    default_paths = {e.path for e in MANIFEST}
+    app = create_app()
+    registered = {route.path for route in app.routes}  # type: ignore[attr-defined]
+    for e in FUZZ_MANIFEST:
+        assert e.fuzz_only, f"{e.path} must be flagged fuzz_only"
+        assert e.path not in default_paths, f"{e.path} leaked into the default manifest"
+        if e.inject == "path":
+            assert any(r.startswith(f"{e.path}/") for r in registered)
+        else:
+            assert e.path in registered
+    # The default manifest carries no fuzz-only row (default math untouched).
+    assert all(not e.fuzz_only for e in MANIFEST)
+
+
+@pytest.mark.parametrize("endpoint", fuzz_vuln_endpoints(), ids=lambda e: e.path)
+async def test_fuzz_vuln_endpoint_fires_offsite_with_its_bypass(endpoint: LabEndpoint) -> None:
+    app = create_app()
+    assert endpoint.bypass is not None
+    target = await fire(app, endpoint, endpoint.bypass)
+    assert target is not None, f"{endpoint.path} did not redirect for its bypass"
+    assert _is_offsite(target), (
+        f"{endpoint.path} bypass {endpoint.bypass!r} -> {target!r} not off-site"
+    )
+
+
+@pytest.mark.parametrize("endpoint", fuzz_vuln_endpoints(), ids=lambda e: e.path)
+async def test_fuzz_vuln_endpoint_does_not_fire_offsite_for_benign(endpoint: LabEndpoint) -> None:
+    app = create_app()
+    benign = "trusted.com" if endpoint.inject == "header" else "https://trusted.com/account"
+    target = await fire(app, endpoint, benign)
+    assert not _is_offsite(target), f"{endpoint.path} leaked off-site on a benign input"
+
+
+async def test_fuzz_safe_decoys_resist_the_full_ranked_queue() -> None:
+    app = create_app()
+    ranked = generate_ranked(BASE_ORIGIN, CANARY_HOST)
+    assert ranked
+    leaks: list[tuple[str, str, str | None]] = []
+    for endpoint in fuzz_safe_endpoints():
+        for item in ranked:
+            target = await fire(app, endpoint, item.payload)
+            if _resolved_host(target) not in SAFE_HOSTS:
+                leaks.append((endpoint.path, item.payload, target))
+    assert leaks == [], f"fuzz-only safe decoys leaked to an attacker host: {leaks[:5]}"

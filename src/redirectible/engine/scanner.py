@@ -36,6 +36,9 @@ class ScanTarget:
     param: str | None
     trusted_base: Origin
     headers: dict[str, str] | None = None
+    #: True when the param was injected by active-fuzz, not observed. Carried
+    #: onto any finding so reports can label it scanner-introduced.
+    synthetic: bool = False
 
 
 @dataclass(frozen=True)
@@ -219,6 +222,7 @@ class Scanner:
         trusted_base: Origin,
         *,
         headers: dict[str, str] | None = None,
+        synthetic: bool = False,
     ) -> list[Finding]:
         """Return findings for one (endpoint, param), across injection surfaces.
 
@@ -226,6 +230,10 @@ class Scanner:
         extra surface (HPP/array query, path, POST body, reflected header) runs
         only if a cheap L0 gate shows it feeds the sink. The single strongest
         hit across all surfaces is emitted; ties go to the query injection.
+
+        ``synthetic`` only stamps provenance onto the emitted finding; it changes
+        no control, probe, ladder or verification step, so a synthetic scan is
+        byte-for-byte the same scan as a real one -- only the label differs.
         """
         best: list[Finding] = await self._scan_injection(
             QUERY, entry, param, trusted_base, headers
@@ -237,6 +245,8 @@ class Scanner:
                 continue
             found = await self._scan_injection(injection, entry, param, trusted_base, headers)
             best = _stronger(best, found)
+        if synthetic:
+            best = [f.model_copy(update={"synthetic": True}) for f in best]
         return best
 
     async def _scan_injection(
@@ -326,7 +336,10 @@ class Scanner:
         """Scan every target concurrently; findings sorted by severity then tier."""
         results = await asyncio.gather(
             *(
-                self.scan_param(t.entry, t.param, t.trusted_base, headers=t.headers)
+                self.scan_param(
+                    t.entry, t.param, t.trusted_base,
+                    headers=t.headers, synthetic=t.synthetic,
+                )
                 for t in targets
             )
         )

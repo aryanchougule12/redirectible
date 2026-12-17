@@ -26,11 +26,12 @@ from redirectible.detect import ProbeResponse
 from redirectible.differential.origin import Origin
 from redirectible.discovery.active import CrawlSource, JsMineSource, SitemapSource
 from redirectible.discovery.filter import url_template
+from redirectible.discovery.synth import FuzzConfig
 from redirectible.discovery.url_source import UrlSource
 from redirectible.engine.concurrency import HostRateLimiter, RateLimitedFetcher
 from redirectible.engine.finding import Finding
 from redirectible.engine.hunt import run_hunt
-from redirectible.engine.pipeline import run_hunt_stream
+from redirectible.engine.pipeline import ParamScanner, run_hunt_stream
 from redirectible.engine.probe import AsgiFetcher, Fetcher, ProbeConfig, ProbeScheduler
 from redirectible.engine.scanner import Scanner
 from redirectible.engine.scope import Scope, ScopedFetcher
@@ -146,6 +147,7 @@ class _CountingScanner:
         trusted_base: Origin,
         *,
         headers: dict[str, str] | None = None,
+        synthetic: bool = False,
     ) -> list[Finding]:
         self.calls.append((entry, param))
         return []
@@ -223,6 +225,7 @@ class _SlowScanner:
         trusted_base: Origin,
         *,
         headers: dict[str, str] | None = None,
+        synthetic: bool = False,
     ) -> list[Finding]:
         await asyncio.sleep(self._delay)
         self._gap.scanned += 1
@@ -284,6 +287,7 @@ class _FetchingScanner:
         trusted_base: Origin,
         *,
         headers: dict[str, str] | None = None,
+        synthetic: bool = False,
     ) -> list[Finding]:
         for _ in range(self._per):
             await self._fetcher.fetch(entry)
@@ -358,6 +362,7 @@ async def test_shutdown_drains_cleanly_into_valid_partial_results() -> None:
             trusted_base: Origin,
             *,
             headers: dict[str, str] | None = None,
+            synthetic: bool = False,
         ) -> list[Finding]:
             gap.scanned += 1
             return []
@@ -473,6 +478,152 @@ async def test_on_stat_is_pure_telemetry_and_is_emitted() -> None:
     assert funnels, "expected funnel telemetry"
     last = funnels[-1]
     assert last.discovered >= last.candidates >= last.scanning >= 0
+
+
+# --- active fuzz (CP2) ------------------------------------------------------
+
+
+class _SynthRecordingScanner:
+    """Records every (entry, param, synthetic) it is asked to scan; finds nothing."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str | None, bool]] = []
+
+    async def scan_param(
+        self,
+        entry: str,
+        param: str | None,
+        trusted_base: Origin,
+        *,
+        headers: dict[str, str] | None = None,
+        synthetic: bool = False,
+    ) -> list[Finding]:
+        self.calls.append((entry, param, synthetic))
+        return []
+
+
+async def _run_fixed(
+    urls: list[str],
+    scanner: ParamScanner,
+    *,
+    fuzz: FuzzConfig | None = None,
+    workers: int = 2,
+) -> None:
+    scoped = _scoped_lab()
+    await run_hunt_stream(
+        scope=Scope.resolve(_HOST),
+        sources=[_FixedSource("a", urls)],
+        scanner=scanner,
+        trusted_base=Origin("https", _HOST),
+        scoped=scoped,
+        workers=workers,
+        fuzz=fuzz,
+    )
+
+
+async def test_fuzz_off_scans_only_observed_params() -> None:
+    # A paramless endpoint yields no real candidate, so nothing is scanned.
+    rec = _SynthRecordingScanner()
+    await _run_fixed([f"https://{_HOST}/go"], rec)
+    assert rec.calls == []
+
+
+async def test_fuzz_off_is_equivalent_to_no_fuzz_arg() -> None:
+    url = f"https://{_HOST}/p?next=/x"
+    a = _SynthRecordingScanner()
+    b = _SynthRecordingScanner()
+    await _run_fixed([url], a)  # no fuzz arg
+    await _run_fixed([url], b, fuzz=FuzzConfig(enabled=False))
+    assert a.calls == b.calls == [(url, "next", False)]
+    assert all(syn is False for _, _, syn in a.calls)
+
+
+async def test_fuzz_on_synthesizes_and_scans_paramless_endpoint() -> None:
+    rec = _SynthRecordingScanner()
+    cfg = FuzzConfig(enabled=True, synth_params=("next", "redirect_uri"))
+    await _run_fixed([f"https://{_HOST}/go"], rec, fuzz=cfg)
+    params = {(p, syn) for _, p, syn in rec.calls}
+    # endpoint-only (param=None) + one per synth param, all flagged synthetic.
+    assert (None, True) in params
+    assert ("next", True) in params
+    assert ("redirect_uri", True) in params
+    assert all(syn for _, _, syn in rec.calls)
+
+
+async def test_fuzz_does_not_resynthesize_an_observed_param() -> None:
+    rec = _SynthRecordingScanner()
+    cfg = FuzzConfig(enabled=True, synth_params=("next", "url"))
+    url = f"https://{_HOST}/go?next=/x"
+    await _run_fixed([url], rec, fuzz=cfg)
+    # The real ?next= is scanned once (synthetic=False); no synthetic "next".
+    assert (url, "next", False) in rec.calls
+    assert ("next", True) not in {(p, syn) for _, p, syn in rec.calls}
+    # "url" was never observed, so it is synthesized.
+    assert ("url", True) in {(p, syn) for _, p, syn in rec.calls}
+
+
+async def test_fuzz_real_candidates_scanned_before_synthetic() -> None:
+    rec = _SynthRecordingScanner()
+    cfg = FuzzConfig(enabled=True, synth_params=("redirect_uri",))
+    url = f"https://{_HOST}/p?next=/x"
+    await _run_fixed([url], rec, fuzz=cfg, workers=1)
+    synthetic_flags = [syn for _, _, syn in rec.calls]
+    # One worker drains the priority queue in order: the real one is first.
+    assert synthetic_flags[0] is False
+    assert any(synthetic_flags[1:])
+
+
+async def test_fuzz_recon_reports_synth_count_separately() -> None:
+    scoped = _scoped_lab()
+    cfg = FuzzConfig(enabled=True, synth_params=("next", "url"))
+    result = await run_hunt_stream(
+        scope=Scope.resolve(_HOST),
+        sources=[_FixedSource("a", [f"https://{_HOST}/go"])],
+        scanner=_SynthRecordingScanner(),
+        trusted_base=Origin("https", _HOST),
+        scoped=scoped,
+        fuzz=cfg,
+    )
+    assert result.recon.candidates == 0  # no observed redirect params
+    assert result.recon.synth_candidates >= 2  # param=None + 2 names (minus none)
+
+
+async def test_fuzz_max_endpoints_caps_distinct_templates() -> None:
+    rec = _SynthRecordingScanner()
+    cfg = FuzzConfig(enabled=True, synth_params=(), max_endpoints=1)
+    urls = [f"https://{_HOST}/a", f"https://{_HOST}/b"]
+    await _run_fixed(urls, rec, fuzz=cfg)
+    # Only one endpoint synthesized (param=None each); the other is skipped.
+    assert len([c for c in rec.calls if c[2]]) == 1
+
+
+async def test_fuzz_stream_batch_recon_agree_on_lab() -> None:
+    cfg = FuzzConfig(enabled=True)
+    batch_scoped = _scoped_lab()
+    batch = await run_hunt(
+        scope=Scope.resolve(_HOST),
+        sources=_active_sources(batch_scoped),
+        scanner=_scanner(batch_scoped),
+        trusted_base=Origin("https", _HOST),
+        scoped=batch_scoped,
+        fuzz=cfg,
+    )
+    stream_scoped = _scoped_lab()
+    stream = await run_hunt_stream(
+        scope=Scope.resolve(_HOST),
+        sources=_active_sources(stream_scoped),
+        scanner=_scanner(stream_scoped),
+        trusted_base=Origin("https", _HOST),
+        scoped=stream_scoped,
+        fuzz=cfg,
+    )
+    # Every real confirmed finding still agrees; fuzz only adds synthetic scans.
+    batch_confirmed = {_vuln_identity(f) for f in batch.findings if f.confirmed}
+    stream_confirmed = {_vuln_identity(f) for f in stream.findings if f.confirmed}
+    assert batch_confirmed <= stream_confirmed or stream_confirmed <= batch_confirmed
+    assert batch.recon.candidates == stream.recon.candidates
+    assert batch.recon.synth_candidates > 0
+    assert stream.recon.synth_candidates > 0
 
 
 if __name__ == "__main__":  # pragma: no cover

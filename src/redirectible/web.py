@@ -133,6 +133,15 @@ def config_from_form(form: Mapping[str, Any]) -> RunConfig:
     if not keys:
         raise ValueError("select at least one source")
 
+    # Active fuzz is opt-in: off unless the box is ticked, so a normal run is
+    # unchanged. The authorized gate above already guards it, and synthesis runs
+    # only on in-scope hosts through the same scope lock.
+    fuzz = None
+    if _as_bool(form.get("fuzz")):
+        from .cli import _build_fuzz
+
+        fuzz = _build_fuzz(True, None, 2000, 400)
+
     return RunConfig(
         target=target,
         sources=keys,
@@ -143,6 +152,7 @@ def config_from_form(form: Mapping[str, Any]) -> RunConfig:
         concurrency=_as_int(form.get("concurrency"), 8),
         workers=_as_int(form.get("workers"), 4),
         max_candidates=200,
+        fuzz=fuzz,
     )
 
 
@@ -157,6 +167,7 @@ def _config_payload(config: RunConfig) -> dict[str, Any]:
         "concurrency": config.concurrency,
         "workers": config.workers,
         "max_candidates": config.max_candidates,
+        "fuzz": config.fuzz is not None and config.fuzz.enabled,
     }
 
 
@@ -169,6 +180,7 @@ def stat_frame(stat: Stat) -> dict[str, Any]:
         "discovered": stat.discovered,
         "candidates": stat.candidates,
         "scanning": stat.scanning,
+        "synth": stat.synth,
     }
 
 
@@ -196,9 +208,11 @@ def finding_frame(finding: Finding, index: int) -> dict[str, Any]:
         "surface": finding.surface or "",
         "impact": impact.headline if impact is not None else "",
         "canary": finding.canary_seen,
+        "synthetic": finding.synthetic,
         "detail": {
             "payload": finding.payload,
             "injection": finding.injection,
+            "synthetic": finding.synthetic,
             "chain": chain,
             "impact_headline": impact.headline if impact is not None else "",
             "impact_detail": impact.detail if impact is not None else "",
@@ -319,6 +333,7 @@ async def _run_socket(
                 "findings": len(result.findings),
                 "discovered": recon.discovered,
                 "candidates": recon.candidates,
+                "synth": recon.synth_candidates,
             }
         )
     finally:
@@ -387,6 +402,8 @@ _INDEX_HTML = """<!DOCTYPE html>
   .sev-High { color: #ff9f6b; }
   .sev-Medium { color: #ffd36b; }
   .sev-Low { color: #8aa0b8; }
+  .inj { color: #ffd36b; border: 1px solid #5a4a1f; border-radius: 3px;
+         padding: 0 4px; font-size: 11px; }
   #findings-wrap { max-height: 46vh; overflow: auto;
                    border: 1px solid #263040; border-radius: 6px; }
   #detail { white-space: pre-wrap; word-break: break-word; background: #0b0e13;
@@ -428,6 +445,9 @@ _INDEX_HTML = """<!DOCTYPE html>
       <legend>run</legend>
       <div class="row">
         <label><input type="checkbox" id="render" /> Headless render</label>
+        <label
+          title="Injects redirect params not observed on the target; findings labelled injected."
+        ><input type="checkbox" id="fuzz" /> Active fuzz (inject redirect params)</label>
         <label><input type="checkbox" id="authorized" /> I am authorized to test this target</label>
       </div>
       <div class="row">
@@ -473,7 +493,7 @@ function readForm() {
   const form = {
     target: $("target").value, authorized: $("authorized").checked,
     all: $("all").checked, passive_only: $("passive_only").checked,
-    render: $("render").checked,
+    render: $("render").checked, fuzz: $("fuzz").checked,
     max_urls: $("max_urls").value, rate: $("rate").value,
     concurrency: $("concurrency").value, workers: $("workers").value,
   };
@@ -484,12 +504,13 @@ function resetLive() {
   findings = []; $("findings").innerHTML = ""; $("log").textContent = "";
   $("detail").textContent = "Select a finding to see its evidence.";
   $("sources_live").innerHTML = '<span class="k">sources:</span> (waiting)';
-  renderFunnel({discovered: 0, candidates: 0, scanning: 0});
+  renderFunnel({discovered: 0, candidates: 0, scanning: 0, synth: 0});
 }
-const funnelState = {discovered: 0, candidates: 0, scanning: 0};
+const funnelState = {discovered: 0, candidates: 0, scanning: 0, synth: 0};
 function renderFunnel(f) {
+  const synth = f.synth ? ` (+${f.synth} synth)` : "";
   $("funnel").innerHTML = `<span class="k">funnel:</span> discovered ${f.discovered}` +
-    ` &rarr; candidates ${f.candidates} &rarr; scanning ${f.scanning}`;
+    ` &rarr; candidates ${f.candidates}${synth} &rarr; scanning ${f.scanning}`;
 }
 const sourceCounts = {};
 function renderSources() {
@@ -510,9 +531,11 @@ function addFinding(fr) {
   findings[fr.index] = fr;
   if (fr.confirmed) confirmedCount++;
   const tr = document.createElement("tr");
+  const tag = fr.synthetic ? ' <span class="inj">injected</span>' : "";
   tr.innerHTML =
     `<td class="sev-${fr.severity}">${fr.severity}</td>` +
-    `<td>${fr.tier}</td><td>${esc(fr.target)}</td><td>${esc(fr.param) || "-"}</td>` +
+    `<td>${fr.tier}</td><td>${esc(fr.target)}</td>` +
+    `<td>${esc(fr.param) || "-"}${tag}</td>` +
     `<td>${esc(fr.surface) || "-"}</td><td>${esc(fr.impact) || "-"}</td>` +
     `<td>${fr.canary ? "✓" : ""}</td>`;
   tr.onclick = () => { selectRow(tr); showDetail(fr); };
@@ -529,6 +552,7 @@ function showDetail(fr) {
   const chain = d.chain.map(h => `${h.status} ${h.url}`).join("\\n       ");
   let out = `${fr.severity}  ${fr.tier}  ${fr.target}\\n`;
   out += `param: ${fr.param || "-"}   surface: ${fr.surface || "-"}   injection: ${d.injection}\\n`;
+  if (d.synthetic) out += `provenance: param INJECTED by scanner (not observed on target)\\n`;
   out += `payload: ${d.payload}\\n`;
   if (d.impact_headline) out += `impact: ${d.impact_headline}\\n`;
   if (d.impact_detail) out += `${d.impact_detail}\\n`;
@@ -558,8 +582,9 @@ function onFrame(fr) {
   else if (fr.type === "progress") { log(fr.line); }
   else if (fr.type === "finished") {
     finish();
+    const synth = fr.synth ? ` (+${fr.synth} synth)` : "";
     setStatus(`Done — ${fr.findings} finding(s), ${confirmedCount} confirmed; ` +
-      `${fr.discovered} discovered, ${fr.candidates} candidates.`);
+      `${fr.discovered} discovered, ${fr.candidates} candidates${synth}.`);
   }
   else if (fr.type === "error") { finish(); setStatus("Failed: " + fr.error, true); }
 }

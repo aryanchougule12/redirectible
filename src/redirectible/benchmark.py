@@ -25,12 +25,18 @@ from urllib.parse import urlsplit
 from .canary.sink import create_sink_app
 from .detect import ProbeResponse
 from .differential.origin import Origin
+from .discovery.synth import FuzzConfig, synthesize_candidates
 from .engine.finding import Finding
 from .engine.probe import AsgiFetcher, Fetcher, ProbeConfig, ProbeScheduler
 from .engine.scanner import Scanner, ScanTarget
 from .engine.verify import Tier
 from .lab.app import create_app
-from .lab.manifest import CANARY_HOST, CANARY_IP, MANIFEST
+from .lab.manifest import (
+    CANARY_HOST,
+    CANARY_IP,
+    FUZZ_MANIFEST,
+    MANIFEST,
+)
 
 #: The origin the lab's validators are written to trust.
 TRUSTED_BASE = Origin("https", "trusted.com", None)
@@ -217,6 +223,122 @@ def _by_validator(vuln: list[EndpointResult]) -> list[ValidatorRow]:
             )
         )
     return rows
+
+
+# --- fuzz-mode benchmark (Step 9) -------------------------------------------
+
+
+@dataclass(frozen=True)
+class FuzzEndpointResult:
+    """One fuzz-only lab endpoint's label and the engine's verdict under fuzz."""
+
+    path: str
+    expected: str  # "vuln" | "safe"
+    bypass_class: str
+    confirmed: bool  # engine reached >= L2 via a *synthesized* candidate
+    detected: bool  # engine emitted any finding at all (L0+)
+    tier: str
+
+
+@dataclass
+class FuzzBenchmarkResult:
+    """Scored outcome of active-fuzz against the fuzz-only lab endpoints.
+
+    These endpoints are paramless as discovered, so the default pipeline scans
+    none of them. This benchmark drives them the way a real hunt would: it
+    synthesizes candidate params for the bare endpoints (the exact
+    :func:`synthesize_candidates` the hunt uses) and scans those. The claims are
+    symmetric with the default gate: every fuzz-only vulnerable endpoint is
+    confirmed, and no fuzz-only safe decoy produces a finding at any tier.
+    """
+
+    vuln_total: int
+    vuln_confirmed: int
+    safe_total: int
+    false_positives: int  # confirmed (L2+) on a safe decoy
+    safe_findings_any_tier: int  # any finding at all on a safe decoy
+    synth_candidates: int  # synthetic candidates scanned
+    endpoints: list[FuzzEndpointResult] = field(default_factory=list)
+
+    @property
+    def passed(self) -> bool:
+        """True when the mode finds every new vuln and stays silent on decoys."""
+        return (
+            self.vuln_confirmed == self.vuln_total
+            and self.false_positives == 0
+            and self.safe_findings_any_tier == 0
+        )
+
+
+def _fuzz_targets() -> list[ScanTarget]:
+    """Synthesize candidates for the bare fuzz-only endpoints, as a hunt does.
+
+    Each endpoint is handed to :func:`synthesize_candidates` by its *bare*
+    discovered URL (no redirect-shaped query param), exactly as the crawler would
+    surface it; the returned synthetic candidates become scan targets. The
+    endpoint-only (``param=None``) candidates unlock the path/header surfaces and
+    the injected named params unlock the query surface -- nothing hand-picks the
+    winning param.
+    """
+    urls = [f"http://{_LAB_AUTHORITY}{e.path}" for e in FUZZ_MANIFEST]
+    candidates = synthesize_candidates(urls, FuzzConfig(enabled=True))
+    return [
+        ScanTarget(c.url, c.param, TRUSTED_BASE, None, synthetic=True) for c in candidates
+    ]
+
+
+async def run_fuzz_benchmark() -> FuzzBenchmarkResult:
+    """Run active-fuzz against the fuzz-only lab endpoints and score it."""
+    no_delay = ProbeConfig(per_host_interval=0.0)
+    lab = ProbeScheduler(AsgiFetcher(create_app(), _LAB_AUTHORITY), no_delay)
+    canary = ProbeScheduler(AsgiFetcher(create_sink_app(), "canary"), no_delay)
+    scanner = Scanner(
+        lab_fetcher=lab, canary_host=CANARY_HOST, canary_fetcher=canary, canary_ip=CANARY_IP
+    )
+    targets = _fuzz_targets()
+    findings = await scanner.scan(targets)
+
+    # A finding counts for an endpoint when it landed on that endpoint's path.
+    # Every finding here came from a synthesized candidate (synthetic=True).
+    best: dict[str, Finding] = {}
+    for f in findings:
+        path = urlsplit(f.target).path
+        prev = best.get(path)
+        if prev is None or f.confidence_tier > prev.confidence_tier:
+            best[path] = f
+
+    def _match(endpoint_path: str) -> Finding | None:
+        for path, found in best.items():
+            if path == endpoint_path or path.startswith(f"{endpoint_path}/"):
+                return found
+        return None
+
+    endpoints: list[FuzzEndpointResult] = []
+    for e in sorted(FUZZ_MANIFEST, key=lambda x: x.path):
+        hit = _match(e.path)
+        confirmed = hit is not None and hit.confidence_tier >= CONFIRMED_TIER
+        endpoints.append(
+            FuzzEndpointResult(
+                path=e.path,
+                expected=e.expected,
+                bypass_class=e.bypass_class,
+                confirmed=confirmed,
+                detected=hit is not None,
+                tier=hit.confidence_tier.name if hit is not None else "-",
+            )
+        )
+
+    vuln = [r for r in endpoints if r.expected == "vuln"]
+    safe = [r for r in endpoints if r.expected == "safe"]
+    return FuzzBenchmarkResult(
+        vuln_total=len(vuln),
+        vuln_confirmed=sum(1 for r in vuln if r.confirmed),
+        safe_total=len(safe),
+        false_positives=sum(1 for r in safe if r.confirmed),
+        safe_findings_any_tier=sum(1 for r in safe if r.detected),
+        synth_candidates=len(targets),
+        endpoints=endpoints,
+    )
 
 
 # --- serialization ----------------------------------------------------------

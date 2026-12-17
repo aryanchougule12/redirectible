@@ -48,6 +48,7 @@ from .engine.hunt import HuntResult
 from .engine.pipeline import Stat
 
 if TYPE_CHECKING:
+    from .discovery.synth import FuzzConfig
     from .discovery.url_source import UrlSource
     from .engine.scope import ScopedFetcher
 
@@ -89,6 +90,9 @@ class RunConfig:
     canary: str = "local"
     queue_size: int = 64
     out: Path = field(default_factory=lambda: Path("redirectible-report"))
+    #: Active-fuzz settings. ``None`` means fuzz off (the default), so a run's
+    #: behaviour is unchanged unless the dashboard explicitly enables it.
+    fuzz: FuzzConfig | None = None
 
 
 # A runner assembles scope/fetcher/scanner/sources for a config and drives the
@@ -222,6 +226,7 @@ async def live_hunt_runner(
             workers=config.workers,
             queue_size=config.queue_size,
             max_candidates=config.max_candidates,
+            fuzz=config.fuzz,
             progress=progress,
             on_finding=on_finding,
             on_stat=on_stat,

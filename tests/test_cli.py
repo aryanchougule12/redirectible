@@ -254,6 +254,62 @@ def test_hunt_runs_against_lab_active_sources(
     assert (tmp_path / "hunt").is_dir()
 
 
+def test_build_fuzz_defaults_off_with_builtin_params() -> None:
+    from redirectible.discovery.param_wordlist import SYNTH_PARAMS
+
+    off = cli._build_fuzz(False, None, 2000, 400)
+    assert off.enabled is False
+    assert off.synth_params == SYNTH_PARAMS
+    assert off.max_synth_candidates == 2000
+    assert off.max_endpoints == 400
+
+
+def test_build_fuzz_params_override_parses_csv() -> None:
+    cfg = cli._build_fuzz(True, "next, url ,,redirect", 10, 5)
+    assert cfg.enabled is True
+    assert cfg.synth_params == ("next", "url", "redirect")
+    assert cfg.max_synth_candidates == 10
+    assert cfg.max_endpoints == 5
+
+
+def test_scan_fuzz_flag_runs_on_paramless_endpoint(
+    runner: CliRunner, lab_target: _CountingTarget, tmp_path: Path
+) -> None:
+    out = tmp_path / "report"
+    res = runner.invoke(
+        cli.app,
+        [
+            "scan", LAB_URL,
+            "--trusted-base", TRUSTED,
+            "--authorized",
+            "--rate", "0",
+            "--fuzz",
+            "--fuzz-params", "next,redirect_uri",
+            "--out", str(out),
+        ],
+    )
+    assert res.exit_code == 0, res.stdout
+    assert (out / "findings.json").is_file()
+
+
+def test_hunt_fuzz_flag_runs_against_lab(
+    runner: CliRunner, lab_target: _CountingTarget, tmp_path: Path
+) -> None:
+    res = runner.invoke(
+        cli.app,
+        [
+            "hunt", "trusted.com",
+            "--sources", "crawl,sitemap,js",
+            "--authorized",
+            "--rate", "0",
+            "--fuzz",
+            "--out", str(tmp_path / "hunt"),
+        ],
+    )
+    assert res.exit_code == 0, res.stdout
+    assert (tmp_path / "hunt").is_dir()
+
+
 def test_hunt_unknown_source_is_rejected(
     runner: CliRunner, lab_target: _CountingTarget, tmp_path: Path
 ) -> None:

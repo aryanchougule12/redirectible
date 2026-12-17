@@ -32,7 +32,7 @@ import httpx
 from redirectible.canary.sink import create_sink_app
 from redirectible.differential.origin import Origin
 from redirectible.engine.hunt import HuntResult
-from redirectible.engine.pipeline import run_hunt_stream
+from redirectible.engine.pipeline import Stat, run_hunt_stream
 from redirectible.engine.probe import AsgiFetcher, ProbeConfig, ProbeScheduler
 from redirectible.engine.scanner import Scanner
 from redirectible.engine.scope import Scope, ScopedFetcher
@@ -83,6 +83,7 @@ async def _lab_runner(
         workers=config.workers,
         queue_size=config.queue_size,
         max_candidates=config.max_candidates,
+        fuzz=config.fuzz,
         progress=cast(ProgressFn, progress),
         on_finding=cast(FindingFn, on_finding),
         on_stat=cast(StatFn, on_stat),
@@ -319,6 +320,38 @@ async def test_post_config_all_and_passive_only() -> None:
         {"target": _HOST, "authorized": True, "all": True, "passive_only": True},
     )
     assert passive.json()["sources"] == ["w", "cc", "urlscan", "otx"]
+
+
+async def test_post_config_reports_fuzz_flag() -> None:
+    app = create_web_app(runner=_lab_runner)
+    off = await _post(app, "/api/config", {"target": _HOST, "authorized": True, "all": True})
+    assert off.json()["fuzz"] is False
+    on = await _post(
+        app,
+        "/api/config",
+        {"target": _HOST, "authorized": True, "all": True, "fuzz": True},
+    )
+    assert on.json()["fuzz"] is True
+
+
+def test_config_from_form_sets_fuzz_config() -> None:
+    off = config_from_form({"target": _HOST, "authorized": True, "all": True})
+    assert off.fuzz is None
+    on = config_from_form({"target": _HOST, "authorized": True, "all": True, "fuzz": True})
+    assert on.fuzz is not None and on.fuzz.enabled is True
+
+
+def test_funnel_frame_carries_synth_count() -> None:
+    from redirectible.web import stat_frame
+
+    frame = stat_frame(Stat(kind="funnel", discovered=10, candidates=0, scanning=3, synth=3))
+    assert frame == {
+        "type": "funnel",
+        "discovered": 10,
+        "candidates": 0,
+        "scanning": 3,
+        "synth": 3,
+    }
 
 
 async def test_run_requires_authorization() -> None:

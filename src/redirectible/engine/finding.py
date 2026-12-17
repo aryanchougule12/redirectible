@@ -54,6 +54,12 @@ class Finding(BaseModel):
     #: How the payload was injected (``query`` by default; ``path``,
     #: ``body_form``, ``body_json``, ``query:hpp``, ``header:x-forwarded-host``…).
     injection: str = "query"
+    #: True when this finding's parameter was *injected* by active-fuzz mode
+    #: (not observed in the target's own URLs). The finding is still real -- it
+    #: cleared the same ladder + canary -- but reports must label it as
+    #: scanner-introduced, not seen in the wild. Optional so older findings.json
+    #: still validate.
+    synthetic: bool = False
     surface: str | None = None
     chain: list[ChainHop] = Field(default_factory=list)
     browser_final_origin: str | None = None

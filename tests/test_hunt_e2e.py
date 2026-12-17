@@ -16,6 +16,7 @@ import pytest
 from redirectible.canary.sink import create_sink_app
 from redirectible.differential.origin import Origin
 from redirectible.discovery.active import CrawlSource, JsMineSource, SitemapSource
+from redirectible.discovery.synth import FuzzConfig
 from redirectible.discovery.url_source import UrlSource
 from redirectible.engine.hunt import run_hunt
 from redirectible.engine.probe import AsgiFetcher, ProbeConfig, ProbeScheduler
@@ -84,6 +85,55 @@ async def test_offline_hunt_against_lab_produces_confirmed_findings() -> None:
     )
     assert not any("evil.example" in u for u in everywhere)
     assert all("trusted.com" in c.url for c in result.candidates)
+
+
+async def test_default_hunt_never_synthesizes_or_touches_fuzz_endpoints() -> None:
+    # Fuzz off (the default): the bare /fuzz/* endpoints are discovered but never
+    # become candidates, so none is scanned -- the default pipeline is unchanged.
+    scope = Scope.resolve(_HOST)
+    scoped = _scoped_lab()
+    result = await run_hunt(
+        scope=scope,
+        sources=_active_sources(scoped),
+        scanner=_scanner(),
+        trusted_base=Origin("https", _HOST),
+        scoped=scoped,
+    )
+    assert result.recon.synth_candidates == 0
+    assert not any("/fuzz/" in c.url for c in result.candidates)
+    assert not any("/fuzz/" in f.target for f in result.findings)
+
+
+async def test_fuzz_hunt_confirms_paramless_endpoints_and_spares_decoys() -> None:
+    # Fuzz on: discovery finds the paramless /fuzz/* endpoints, synthesis injects
+    # candidate params, and the engine confirms the three vulnerable sinks (query,
+    # path, header) while the safe decoys stay silent.
+    scope = Scope.resolve(_HOST)
+    scoped = _scoped_lab()
+    result = await run_hunt(
+        scope=scope,
+        sources=_active_sources(scoped),
+        scanner=_scanner(),
+        trusted_base=Origin("https", _HOST),
+        scoped=scoped,
+        fuzz=FuzzConfig(enabled=True),
+    )
+
+    assert result.recon.synth_candidates > 0
+    # Every synthetic finding is flagged injected, and every candidate stayed
+    # in scope (synthesis runs after the scope gate).
+    assert all("trusted.com" in c.url for c in result.candidates)
+    confirmed = [f for f in result.findings if f.confirmed]
+    fuzz_confirmed = {
+        f.target.split("/fuzz/", 1)[1].split("/")[0].split("?")[0]
+        for f in confirmed
+        if "/fuzz/" in f.target
+    }
+    assert {"query_sink", "path_sink", "header_sink"} <= fuzz_confirmed
+    # Every /fuzz/ finding is honestly labelled scanner-introduced.
+    assert all(f.synthetic for f in result.findings if "/fuzz/" in f.target)
+    # The safe decoys never produce a finding at any tier.
+    assert not any("/fuzz/safe_" in f.target for f in result.findings)
 
 
 class _RogueSource:

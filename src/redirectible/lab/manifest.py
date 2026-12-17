@@ -46,6 +46,14 @@ class LabEndpoint:
     inject: Literal[
         "query", "path", "body_form", "body_json", "header", "query_hpp", "query_array"
     ] = "query"
+    #: Fuzz-only ground truth (Step 9). A ``True`` endpoint is paramless as it is
+    #: *discovered* (linked in the lab with no redirect-shaped query param), so it
+    #: never becomes a scan candidate in the default pipeline and is excluded from
+    #: the default recall denominator. It becomes vulnerable (or stays safe) only
+    #: once active-fuzz *synthesizes* a candidate param for it. These rows live in
+    #: :data:`FUZZ_MANIFEST`, not :data:`MANIFEST`, so the default benchmark math
+    #: is untouched; they are scored only by the separate fuzz-mode benchmark.
+    fuzz_only: bool = False
 
 
 MANIFEST: tuple[LabEndpoint, ...] = (
@@ -271,6 +279,53 @@ MANIFEST: tuple[LabEndpoint, ...] = (
 )
 
 
+#: Step 9 fuzz-only ground truth. Every row here is *paramless as discovered*:
+#: the lab links the bare path (no redirect-shaped query param), so the crawler
+#: finds the endpoint but the default pipeline synthesizes no candidate for it
+#: (``candidates 0``). Active-fuzz injects a candidate param, which turns the
+#: vulnerable rows and must leave the safe decoys silent. These are scored by
+#: :func:`redirectible.benchmark.run_fuzz_benchmark` ONLY and never enter the
+#: default recall/FP numbers.
+FUZZ_MANIFEST: tuple[LabEndpoint, ...] = (
+    # Vulnerable only once a param is injected ------------------------------
+    LabEndpoint(
+        "/fuzz/query_sink", "to", "vuln", "startswith_scheme_host", "location",
+        "authority_affix", "https://trusted.com.evil.example",
+        note="Paramless as linked; reads ?to= only if a client supplies it. A "
+        "synthesized 'to' param reaches the startswith sink.",
+        inject="query", fuzz_only=True,
+    ),
+    LabEndpoint(
+        "/fuzz/path_sink", None, "vuln", "startswith_scheme_host", "location",
+        "authority_affix", "https://trusted.com.evil.example",
+        note="Paramless as linked; a synthesized param=None candidate drives the "
+        "path-injection surface into the trailing-segment sink.",
+        inject="path", fuzz_only=True,
+    ),
+    LabEndpoint(
+        "/fuzz/header_sink", None, "vuln", None, "location",
+        "reflected_header", "evil.example",
+        note="Paramless as linked; a synthesized param=None candidate drives the "
+        "header surface into the X-Forwarded-Host sink.",
+        inject="header", fuzz_only=True,
+    ),
+    # Safe decoys that MUST stay silent under fuzz --------------------------
+    LabEndpoint(
+        "/fuzz/safe_fixed", None, "safe", None, "location",
+        "fixed_internal_control", None,
+        note="Paramless decoy: ignores every injected param/path/header and "
+        "always redirects to a fixed same-site path.",
+        inject="query", fuzz_only=True,
+    ),
+    LabEndpoint(
+        "/fuzz/safe_reject", None, "safe", None, "none",
+        "never_redirects", None,
+        note="Paramless decoy: never redirects, whatever is injected.",
+        inject="query", fuzz_only=True,
+    ),
+)
+
+
 def vuln_endpoints() -> tuple[LabEndpoint, ...]:
     return tuple(e for e in MANIFEST if e.expected == "vuln")
 
@@ -279,8 +334,16 @@ def safe_endpoints() -> tuple[LabEndpoint, ...]:
     return tuple(e for e in MANIFEST if e.expected == "safe")
 
 
+def fuzz_vuln_endpoints() -> tuple[LabEndpoint, ...]:
+    return tuple(e for e in FUZZ_MANIFEST if e.expected == "vuln")
+
+
+def fuzz_safe_endpoints() -> tuple[LabEndpoint, ...]:
+    return tuple(e for e in FUZZ_MANIFEST if e.expected == "safe")
+
+
 def by_path(path: str) -> LabEndpoint:
-    for endpoint in MANIFEST:
+    for endpoint in (*MANIFEST, *FUZZ_MANIFEST):
         if endpoint.path == path:
             return endpoint
     raise KeyError(path)

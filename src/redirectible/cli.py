@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from rich.console import Console
 
     from .differential.origin import Origin
+    from .discovery.synth import FuzzConfig
     from .discovery.url_source import UrlSource
     from .engine.finding import Finding
     from .engine.hunt import HuntResult
@@ -47,6 +48,33 @@ app = typer.Typer(
 _DEFAULT_RATE = 5.0
 _DEFAULT_CONCURRENCY = 8
 _DEFAULT_MAX_CANDIDATES = 25
+_DEFAULT_FUZZ_MAX = 2000
+_DEFAULT_FUZZ_ENDPOINTS = 400
+
+_FUZZ_HELP = (
+    "Active fuzz: also inject redirect params the target was NOT observed to "
+    "use. Noisier, and findings are labelled injected. Authorized, in-scope "
+    "use only."
+)
+
+
+def _build_fuzz(
+    enabled: bool, params_csv: str | None, max_synth: int, max_endpoints: int
+) -> FuzzConfig:
+    """Build a :class:`FuzzConfig` from the CLI flags (default param set if unset)."""
+    from .discovery.param_wordlist import SYNTH_PARAMS
+    from .discovery.synth import FuzzConfig
+
+    if params_csv is None:
+        names: tuple[str, ...] = SYNTH_PARAMS
+    else:
+        names = tuple(p.strip() for p in params_csv.split(",") if p.strip())
+    return FuzzConfig(
+        enabled=enabled,
+        synth_params=names,
+        max_synth_candidates=max_synth,
+        max_endpoints=max_endpoints,
+    )
 
 
 # --- test seams: construction of the real network fetchers ------------------
@@ -158,6 +186,7 @@ async def _run_hunt_stream(
     out: Path,
     progress: Callable[[str], None],
     console: Console,
+    fuzz: FuzzConfig | None = None,
 ) -> HuntResult:
     """Drive the streaming pipeline with a live reporter and SIGINT drain.
 
@@ -200,6 +229,7 @@ async def _run_hunt_stream(
             workers=workers,
             queue_size=queue_size,
             max_candidates=max_candidates,
+            fuzz=fuzz,
             progress=progress,
             on_finding=on_finding,
             shutdown=shutdown,
@@ -265,10 +295,12 @@ async def _run_scan(
     max_candidates: int,
     trusted_base_url: str | None,
     out: Path,
+    fuzz: FuzzConfig | None = None,
 ) -> tuple[list[Finding], ScopedFetcher]:
     from urllib.parse import urlsplit
 
     from .differential.origin import Origin
+    from .discovery.synth import endpoint_synth_candidates
     from .engine.scanner import Scanner, ScanTarget
     from .engine.scope import ScopeViolation
     from .report import render_summary, write_report
@@ -319,6 +351,13 @@ async def _run_scan(
             browser_check=check,
         )
         targets = [ScanTarget(url, p, trusted_base) for p in param_list]
+        if fuzz is not None and fuzz.enabled:
+            observed = [p for p in param_list if p is not None]
+            synth = endpoint_synth_candidates(url, fuzz, skip_params=observed)
+            synth = synth[: max(fuzz.max_synth_candidates, 0)]
+            targets.extend(
+                ScanTarget(c.url, c.param, trusted_base, synthetic=True) for c in synth
+            )
         try:
             findings = await scanner.scan(targets)
         except ScopeViolation as exc:  # a chain hop tried to leave scope
@@ -369,6 +408,19 @@ def scan(
     authorized: Annotated[
         bool, typer.Option("--authorized", help="Acknowledge authorized use (skips the prompt).")
     ] = False,
+    fuzz: Annotated[
+        bool, typer.Option("--fuzz/--no-fuzz", help=_FUZZ_HELP)
+    ] = False,
+    fuzz_params: Annotated[
+        str | None,
+        typer.Option("--fuzz-params", help="Comma list of params to inject (default: built-in)."),
+    ] = None,
+    fuzz_max: Annotated[
+        int, typer.Option("--fuzz-max", help="Cap synthetic candidates.")
+    ] = _DEFAULT_FUZZ_MAX,
+    fuzz_endpoints: Annotated[
+        int, typer.Option("--fuzz-endpoints", help="Cap endpoints synthesized on.")
+    ] = _DEFAULT_FUZZ_ENDPOINTS,
 ) -> None:
     """Scan URL for parser-differential open redirects and write a report."""
     _authorized_flag.set(authorized)
@@ -385,6 +437,7 @@ def scan(
             max_candidates=max_candidates,
             trusted_base_url=trusted_base,
             out=out,
+            fuzz=_build_fuzz(fuzz, fuzz_params, fuzz_max, fuzz_endpoints),
         )
     )
     typer.echo(f"\nReport written to {out}/")
@@ -433,6 +486,7 @@ async def _run_hunt(
     queue_size: int,
     stdin: bool,
     targets_file: Path | None,
+    fuzz: FuzzConfig | None = None,
 ) -> HuntResult:
     from rich.console import Console
 
@@ -542,6 +596,7 @@ async def _run_hunt(
                     out=out,
                     progress=progress,
                     console=con,
+                    fuzz=fuzz,
                 )
             else:
                 result = await run_hunt(
@@ -551,6 +606,7 @@ async def _run_hunt(
                     trusted_base=trusted_base,
                     scoped=scoped,
                     max_candidates=max_candidates,
+                    fuzz=fuzz,
                     progress=progress,
                 )
         except ScopeViolation as exc:  # a discovery/scan step tried to leave scope
@@ -637,6 +693,19 @@ def hunt(
     authorized: Annotated[
         bool, typer.Option("--authorized", help="Acknowledge authorized use (skips the prompt).")
     ] = False,
+    fuzz: Annotated[
+        bool, typer.Option("--fuzz/--no-fuzz", help=_FUZZ_HELP)
+    ] = False,
+    fuzz_params: Annotated[
+        str | None,
+        typer.Option("--fuzz-params", help="Comma list of params to inject (default: built-in)."),
+    ] = None,
+    fuzz_max: Annotated[
+        int, typer.Option("--fuzz-max", help="Cap synthetic candidates.")
+    ] = _DEFAULT_FUZZ_MAX,
+    fuzz_endpoints: Annotated[
+        int, typer.Option("--fuzz-endpoints", help="Cap endpoints synthesized on.")
+    ] = _DEFAULT_FUZZ_ENDPOINTS,
 ) -> None:
     """Discover a host's URLs, filter to redirect candidates, and scan them.
 
@@ -670,6 +739,7 @@ def hunt(
             queue_size=queue_size,
             stdin=stdin,
             targets_file=targets_file,
+            fuzz=_build_fuzz(fuzz, fuzz_params, fuzz_max, fuzz_endpoints),
         )
     )
     typer.echo(f"\nReport written to {out}/")
@@ -757,12 +827,21 @@ def bench(
     max_fp: Annotated[
         int, typer.Option("--max-fp", help="Fail if false positives exceed this.")
     ] = 0,
+    fuzz: Annotated[
+        bool,
+        typer.Option(
+            "--fuzz/--no-fuzz",
+            help="Also run the active-fuzz benchmark: assert every fuzz-only "
+            "vulnerable endpoint is confirmed and zero findings on safe decoys.",
+        ),
+    ] = False,
 ) -> None:
     """Score the engine against the ground-truth lab; write results and a table.
 
     With --min-recall / --max-fp this is the CI regression gate: it exits
     non-zero if recall drops or any false positive (or any finding on a safe
-    endpoint) appears.
+    endpoint) appears. --fuzz adds the active-fuzz gate on the fuzz-only
+    endpoints (which never affect the default recall/FP numbers above).
     """
     from .benchmark import result_to_markdown, run_benchmark, write_results
 
@@ -777,6 +856,27 @@ def bench(
         failures.append(f"false positives {result.false_positives} > max {max_fp}")
     if result.safe_findings_any_tier > 0:
         failures.append(f"{result.safe_findings_any_tier} finding(s) on safe endpoints")
+
+    if fuzz:
+        from .benchmark import run_fuzz_benchmark
+
+        fz = asyncio.run(run_fuzz_benchmark())
+        typer.echo(
+            f"Active-fuzz: {fz.vuln_confirmed}/{fz.vuln_total} fuzz-only vulns "
+            f"confirmed, {fz.false_positives} FP and {fz.safe_findings_any_tier} "
+            f"finding(s) on {fz.safe_total} safe decoys "
+            f"({fz.synth_candidates} synthetic candidates scanned)."
+        )
+        if fz.vuln_confirmed < fz.vuln_total:
+            failures.append(
+                f"fuzz recall {fz.vuln_confirmed}/{fz.vuln_total}: active-fuzz "
+                "missed a fuzz-only vulnerable endpoint"
+            )
+        if fz.false_positives > 0:
+            failures.append(f"{fz.false_positives} fuzz FP on a safe decoy")
+        if fz.safe_findings_any_tier > 0:
+            failures.append(f"{fz.safe_findings_any_tier} fuzz finding(s) on safe decoys")
+
     if failures:
         typer.echo("REGRESSION: " + "; ".join(failures))
         raise typer.Exit(1)

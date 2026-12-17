@@ -63,11 +63,19 @@ class CandidatePriority(IntEnum):
 
 @dataclass(frozen=True)
 class Candidate:
-    """One (url, param) worth scanning, with why it ranked where it did."""
+    """One (url, param) worth scanning, with why it ranked where it did.
+
+    ``param`` is ``None`` for a synthetic endpoint-only candidate: no observed
+    parameter, just the path/header surfaces the scanner tries with
+    ``needs_param=False``. ``synthetic`` marks a candidate the active-fuzz mode
+    injected (a param the target was never observed to use); synthetic
+    candidates always rank below every real one (see :func:`rank_candidates`).
+    """
 
     url: str
-    param: str
+    param: str | None
     priority: CandidatePriority
+    synthetic: bool = False
 
 
 def value_looks_redirecty(value: str) -> bool:
@@ -114,13 +122,18 @@ def url_template(url: str) -> str:
     return _template(urlsplit(url))
 
 
-def candidate_key(url: str, param: str) -> tuple[str, str]:
-    """The dedup identity of one ``(url, param)`` candidate: ``(template, param)``.
+def candidate_key(
+    url: str, param: str | None, synthetic: bool = False
+) -> tuple[str, str, bool]:
+    """The dedup identity of one candidate: ``(template, param, synthetic)``.
 
     The streaming pipeline keys its live dedup on exactly this, so a candidate is
     scanned once whether it reaches the filter from one source or several.
+    ``synthetic`` is part of the key so a real ``?next=`` and a synthesized
+    ``?next=`` on the same template never collide. ``param=None`` (the
+    endpoint-only synthetic candidate) keys on an empty param.
     """
-    return (url_template(url), param.lower())
+    return (url_template(url), (param or "").lower(), synthetic)
 
 
 def qualifying_params(url: str) -> list[tuple[str, CandidatePriority]]:
@@ -152,8 +165,16 @@ def qualifying_params(url: str) -> list[tuple[str, CandidatePriority]]:
 
 
 def rank_candidates(candidates: Iterable[Candidate]) -> list[Candidate]:
-    """Order candidates auth/SSO first, then by URL and param (stable, batch=stream)."""
-    return sorted(candidates, key=lambda c: (-int(c.priority), c.url, c.param))
+    """Order real before synthetic, then auth/SSO first, then URL and param.
+
+    ``synthetic`` is the top sort key, so every real candidate ranks above every
+    synthesized one however high the synthetic one's priority: active-fuzz
+    injections are always tested after everything the target actually exposed.
+    """
+    return sorted(
+        candidates,
+        key=lambda c: (c.synthetic, -int(c.priority), c.url, c.param or ""),
+    )
 
 
 def select_candidates_with_stats(urls: Iterable[str]) -> tuple[list[Candidate], int]:
@@ -162,7 +183,7 @@ def select_candidates_with_stats(urls: Iterable[str]) -> tuple[list[Candidate], 
     The second value is how many ``(url, param)`` pairs qualified *before*
     template dedup, so callers can report a dedup ratio.
     """
-    chosen: dict[tuple[str, str], Candidate] = {}
+    chosen: dict[tuple[str, str, bool], Candidate] = {}
     qualifying = 0
     for url in urls:
         for name, priority in qualifying_params(url):

@@ -16,7 +16,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 
 from ..differential.origin import Origin
-from ..discovery.filter import Candidate, select_candidates_with_stats
+from ..discovery.filter import Candidate, rank_candidates, select_candidates_with_stats
+from ..discovery.synth import FuzzConfig, synthesize_candidates
 from ..discovery.url_source import SourceError, UrlSource
 from .finding import Finding
 from .probe import ProbeError
@@ -46,6 +47,9 @@ class ReconSummary:
     qualifying: int
     scope_dropped: int
     scope_refusals: int
+    #: Synthetic (active-fuzz) candidates appended after the real ones. 0 when
+    #: fuzz mode is off, so the recon of a normal hunt is unchanged.
+    synth_candidates: int = 0
 
     @property
     def dedup_ratio(self) -> float:
@@ -94,10 +98,12 @@ async def run_hunt(
     trusted_base: Origin,
     scoped: ScopedFetcher,
     max_candidates: int | None = None,
+    fuzz: FuzzConfig | None = None,
     progress: ProgressFn | None = None,
 ) -> HuntResult:
     """Discover, scope-filter, candidate-filter, scan — and summarise the recon."""
     emit = progress or _noop
+    fuzz = fuzz or FuzzConfig()
 
     outputs = await asyncio.gather(*(_drain(source, scope) for source in sources))
 
@@ -123,9 +129,19 @@ async def run_hunt(
     candidates, qualifying = select_candidates_with_stats(discovered)
     if max_candidates is not None and len(candidates) > max_candidates:
         candidates = candidates[:max_candidates]
-    emit(f"{len(candidates)} candidate(s) after filter + dedup")
+    real_count = len(candidates)
+    emit(f"{real_count} candidate(s) after filter + dedup")
 
-    targets = [ScanTarget(c.url, c.param, trusted_base) for c in candidates]
+    synth: list[Candidate] = []
+    if fuzz.enabled:
+        synth = synthesize_candidates(discovered, fuzz, candidates)
+        candidates = rank_candidates([*candidates, *synth])
+        emit(f"active-fuzz synthesized {len(synth)} candidate(s)")
+
+    targets = [
+        ScanTarget(c.url, c.param, trusted_base, synthetic=c.synthetic)
+        for c in candidates
+    ]
     emit(f"scanning {len(targets)} candidate(s)")
     findings = await scanner.scan(targets)
     emit(f"{len(findings)} finding(s), {sum(1 for f in findings if f.confirmed)} confirmed")
@@ -134,9 +150,10 @@ async def run_hunt(
         scope=scope.describe(),
         sources=tuple(counts),
         discovered=len(discovered),
-        candidates=len(candidates),
+        candidates=real_count,
         qualifying=qualifying,
         scope_dropped=scope_dropped,
         scope_refusals=len(scoped.refusals),
+        synth_candidates=len(synth),
     )
     return HuntResult(recon=recon, candidates=tuple(candidates), findings=tuple(findings))
