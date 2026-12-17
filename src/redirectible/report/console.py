@@ -30,6 +30,8 @@ class _ReconView(Protocol):
     @property
     def candidates(self) -> int: ...
     @property
+    def synth_candidates(self) -> int: ...
+    @property
     def scope_dropped(self) -> int: ...
     @property
     def scope_refusals(self) -> int: ...
@@ -51,6 +53,7 @@ def summary_table(findings: list[Finding]) -> Table:
     table.add_column("Tier")
     table.add_column("Target", overflow="fold")
     table.add_column("Param")
+    table.add_column("Origin")
     table.add_column("Surface")
     table.add_column("Impact")
     table.add_column("Canary")
@@ -63,11 +66,13 @@ def summary_table(findings: list[Finding]) -> Table:
         style = _SEVERITY_STYLE.get(f.severity, "")
         impact = impact_of(f)
         impact_cell = impact.category.value + ("" if impact.proven else " (unconfirmed)")
+        origin = "[yellow]injected[/yellow]" if f.synthetic else "observed"
         table.add_row(
             f"[{style}]{f.severity.label}[/{style}]" if style else f.severity.label,
             f.confidence_tier.name,
             f.target,
             f.param or "-",
+            origin,
             f.surface or "-",
             impact_cell,
             "✓" if f.canary_seen else "-",
@@ -93,10 +98,15 @@ def render_recon(recon: _ReconView, console: Console | None = None) -> None:
     con = console or Console()
     con.print(f"[bold]Scope:[/bold] {recon.scope}")
     con.print(recon_table(recon))
+    synth_note = (
+        f" [yellow](+{recon.synth_candidates} injected by active-fuzz)[/yellow]"
+        if recon.synth_candidates
+        else ""
+    )
     con.print(
         f"Discovered {recon.discovered} in-scope URL(s) -> "
         f"{recon.candidates} candidate(s) after filter + dedup "
-        f"(dedup collapsed {recon.dedup_ratio * 100:.0f}%)."
+        f"(dedup collapsed {recon.dedup_ratio * 100:.0f}%){synth_note}."
     )
     if recon.scope_dropped:
         con.print(

@@ -118,6 +118,65 @@ async def test_findings_json_round_trips(findings: list[Finding], tmp_path: Path
     assert [f.confidence_tier for f in restored] == [f.confidence_tier for f in findings]
 
 
+# --- active-fuzz provenance (CP4) -------------------------------------------
+
+
+def _synthetic_finding(synthetic: bool) -> Finding:
+    from redirectible.engine.finding import Severity
+
+    return Finding(
+        target="https://shop.test/go",
+        param="next",
+        payload="https://evil.test/@canary",
+        surface="location",
+        confidence_tier=Tier.L2_CHAIN,
+        severity=Severity.MEDIUM,
+        final_host="evil.test",
+        synthetic=synthetic,
+    )
+
+
+def test_poc_labels_injected_param_for_synthetic_finding() -> None:
+    md = render_poc(_synthetic_finding(True))
+    assert "INJECTED by scanner" in md
+    assert "not observed in the target's own URLs" in md
+    assert "Provenance" in md
+
+
+def test_poc_has_no_injected_label_for_observed_finding() -> None:
+    md = render_poc(_synthetic_finding(False))
+    assert "INJECTED" not in md
+    assert "Provenance" not in md
+
+
+def test_sarif_marks_synthetic_origin() -> None:
+    sarif = to_sarif([_synthetic_finding(True), _synthetic_finding(False)])
+    results = sarif["runs"][0]["results"]
+    injected = next(r for r in results if r["properties"]["synthetic"])
+    observed = next(r for r in results if not r["properties"]["synthetic"])
+    assert "INJECTED by scanner" in injected["message"]["text"]
+    assert "INJECTED" not in observed["message"]["text"]
+
+
+def test_findings_json_carries_synthetic_flag(tmp_path: Path) -> None:
+    rp = write_report([_synthetic_finding(True)], tmp_path / "report")
+    raw = json.loads(rp.findings_json.read_text())
+    assert raw[0]["synthetic"] is True
+    restored = Finding.model_validate(raw[0])
+    assert restored.synthetic is True
+
+
+def test_console_table_shows_injected_origin() -> None:
+    from rich.console import Console
+
+    from redirectible.report.console import summary_table
+
+    con = Console(width=200, record=True)
+    con.print(summary_table([_synthetic_finding(True)]))
+    text = con.export_text()
+    assert "injected" in text
+
+
 async def test_no_findings_writes_empty_report(tmp_path: Path) -> None:
     rp = write_report([], tmp_path / "empty")
     assert rp.bundles == []

@@ -53,6 +53,12 @@ def _tool_version() -> str:
 def _result(finding: Finding) -> dict[str, Any]:
     rule_id = cwe_for(finding)
     impact = impact_of(finding)
+    provenance = (
+        " Parameter INJECTED by scanner (active-fuzz) — not observed in the "
+        "target's own URLs."
+        if finding.synthetic
+        else ""
+    )
     return {
         "ruleId": rule_id,
         "level": _LEVEL[finding.severity],
@@ -60,7 +66,7 @@ def _result(finding: Finding) -> dict[str, Any]:
             "text": (
                 f"Open redirect via '{finding.param}' on {finding.target}: payload "
                 f"{finding.payload} resolves to {finding.final_host} "
-                f"({finding.confidence_tier.name}, {finding.severity.label})."
+                f"({finding.confidence_tier.name}, {finding.severity.label}).{provenance}"
             )
         },
         "locations": [
@@ -74,6 +80,7 @@ def _result(finding: Finding) -> dict[str, Any]:
             "param": finding.param,
             "payload": finding.payload,
             "surface": finding.surface,
+            "synthetic": finding.synthetic,
             "confidenceTier": finding.confidence_tier.name,
             "severity": finding.severity.label,
             "canarySeen": finding.canary_seen,

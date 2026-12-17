@@ -107,6 +107,25 @@ _FIX = (
 )
 
 
+def _provenance_block(finding: Finding) -> str:
+    """A visible honesty callout when the parameter was injected, not observed.
+
+    The finding is still real -- it cleared the same canary-verified ladder and
+    negative controls -- but the parameter was introduced by active-fuzz, so the
+    report says so plainly rather than implying the target already used it.
+    """
+    if not finding.synthetic:
+        return ""
+    return (
+        "\n> **Provenance:** this parameter was *injected by the scanner's "
+        "active-fuzz mode* and was **not observed in the target's own URLs**. "
+        "The redirect it enables is confirmed by the same canary-verified "
+        "ladder as any other finding; only the parameter's origin differs. "
+        "Confirm the endpoint accepts this parameter in the target's real "
+        "flows before reporting.\n"
+    )
+
+
 def render_poc(finding: Finding) -> str:
     """Return the full Markdown PoC for one finding."""
     validators = (
@@ -116,15 +135,21 @@ def render_poc(finding: Finding) -> str:
     )
     sev: Severity = finding.severity
     danger_note = " (dangerous scheme)" if finding.dangerous else ""
+    param_note = (
+        " (INJECTED by scanner — not observed in the target's own URLs)"
+        if finding.synthetic
+        else ""
+    )
+    provenance = _provenance_block(finding)
     return f"""# Open Redirect in `{finding.param}` — {sev.label} ({cwe_for(finding)})
 
 **Target:** `{finding.target}`
-**Parameter:** `{finding.param}`
+**Parameter:** `{finding.param}`{param_note}
 **Surface:** {finding.surface or "redirect"}
 **Confidence:** {finding.confidence_tier.name}
 **Severity:** {sev.label}
 **Reproduced:** {"yes (second independent nonce)" if finding.reproduced else "n/a"}
-
+{provenance}
 ## Summary
 
 {severity_rationale(finding)}
