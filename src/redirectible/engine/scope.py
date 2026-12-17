@@ -29,6 +29,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from ..detect import ProbeResponse
+from ..differential.origin import Origin, normalize_host
 from .probe import Fetcher, ProbeError
 
 
@@ -38,6 +39,19 @@ class ScopeViolation(ProbeError):
 
 def _host_of(url: str) -> str:
     return (urlsplit(url).hostname or "").lower()
+
+
+def target_host(target: str) -> str:
+    """The normalised host of *target*, accepting input with or without scheme.
+
+    ``bbc.com``, ``https://bbc.com`` and ``//bbc.com/path`` all yield
+    ``bbc.com``. Normalisation (lower-case, IDNA) is the same the differential
+    engine uses, so scope comparisons and origin comparisons never disagree.
+    """
+    t = target.strip()
+    if "://" not in t:
+        t = "https://" + t.lstrip("/")
+    return normalize_host(urlsplit(t).hostname or "")
 
 
 @dataclass(frozen=True)
@@ -81,6 +95,32 @@ class Scope:
             raise ValueError(f"cannot derive scope: {url!r} has no host")
         return cls(exact=frozenset({host}))
 
+    @classmethod
+    def resolve(cls, target: str, *, include_subdomains: bool = False) -> Scope:
+        """Lock scope for a hunt from a bare host (the recon entry point).
+
+        * A bare **apex** (``bbc.com``) locks to that apex alone by default, and
+          expands to the apex plus every subdomain (``*.bbc.com``) only when
+          *include_subdomains* is set -- opt-in to the wider surface.
+        * A **subdomain** (``account.bbc.com``) is always locked to itself, flag
+          or not: pointing at one host never silently widens to its siblings.
+        * An IP or a host with no registrable domain locks to itself.
+
+        Apex-vs-subdomain is decided by the public suffix list (``bbc.co.uk`` is
+        an apex, not a subdomain of ``co.uk``), so lookalikes such as
+        ``evil-bbc.com`` and ``bbc.com.evil.com`` fall outside the scope.
+        """
+        host = target_host(target)
+        if not host:
+            raise ValueError(f"cannot derive scope: {target!r} has no host")
+        registrable = Origin("https", host).registrable_domain
+        if registrable is not None and host == registrable:
+            if include_subdomains:
+                return cls(wildcards=frozenset({registrable}))
+            return cls(exact=frozenset({host}))
+        # Subdomain, IP, or no registrable domain: lock to the exact host.
+        return cls(exact=frozenset({host}))
+
     def allows_host(self, host: str) -> bool:
         host = host.lower()
         if host in self.exact:
@@ -93,6 +133,29 @@ class Scope:
     def describe(self) -> str:
         parts = sorted(self.exact) + [f"*.{w}" for w in sorted(self.wildcards)]
         return ", ".join(parts) if parts else "(empty)"
+
+    @property
+    def subdomains_in_scope(self) -> bool:
+        """True when the scope admits subdomains (a ``*.domain`` entry)."""
+        return bool(self.wildcards)
+
+    @property
+    def query_domain(self) -> str:
+        """The single domain a passive archive should be queried for.
+
+        The wildcard base when subdomains are in scope (query ``*.domain``),
+        otherwise the locked exact host. Raises when the scope names several
+        hosts, since an archive query targets one domain at a time.
+        """
+        if self.wildcards:
+            if len(self.wildcards) == 1 and not self.exact:
+                return next(iter(self.wildcards))
+        elif len(self.exact) == 1:
+            return next(iter(self.exact))
+        raise ValueError(
+            "query_domain is defined only for a single-domain scope; "
+            f"this scope is {self.describe()}"
+        )
 
 
 @dataclass(frozen=True)

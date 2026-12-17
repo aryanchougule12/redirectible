@@ -1,0 +1,3 @@
+{"urlkey": "com,bbc)/news/tech?redirect_uri=/x", "timestamp": "20250110120000", "url": "https://bbc.com/news/tech?redirect_uri=/x", "mime": "text/html", "status": "200", "digest": "AAA"}
+{"urlkey": "com,bbc,sport)/scores?next=/live", "timestamp": "20250110120500", "url": "https://sport.bbc.com/scores?next=/live", "mime": "text/html", "status": "200", "digest": "BBB"}
+{"urlkey": "com,evil,bbc)/phish", "timestamp": "20250110121000", "url": "https://bbc.com.evil.com/phish?u=1", "mime": "text/html", "status": "200", "digest": "CCC"}

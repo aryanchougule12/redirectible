@@ -1,0 +1,8 @@
+[
+  ["original"],
+  ["https://bbc.com/search?q=news"],
+  ["https://www.bbc.com/weather?redirect=https%3A%2F%2Fbbc.com%2Fhome"],
+  ["https://account.bbc.com/login?returnUrl=/account"],
+  ["https://bbc.com.evil.com/phish?next=1"],
+  ["https://evil-bbc.com/?u=2"]
+]

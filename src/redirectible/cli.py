@@ -23,7 +23,10 @@ from typing import TYPE_CHECKING, Annotated
 import typer
 
 if TYPE_CHECKING:
+    import httpx
+
     from .engine.finding import Finding
+    from .engine.hunt import HuntResult
     from .engine.probe import Fetcher
     from .engine.scope import Scope, ScopedFetcher
 
@@ -78,6 +81,15 @@ async def build_canary(
     )
     base = f"{parts.scheme or 'https'}://{parts.netloc}"
     return HttpxFetcher(client), host, base
+
+
+async def build_passive_client(stack: AsyncExitStack) -> httpx.AsyncClient:
+    """Build the HTTP client passive archive sources share. Overridden in tests."""
+    import httpx as _httpx
+
+    return await stack.enter_async_context(
+        _httpx.AsyncClient(follow_redirects=True, timeout=20.0)
+    )
 
 
 # --- shared helpers ---------------------------------------------------------
@@ -279,6 +291,188 @@ def scan(
             include_unscored=include_unscored,
             max_candidates=max_candidates,
             trusted_base_url=trusted_base,
+            out=out,
+        )
+    )
+    typer.echo(f"\nReport written to {out}/")
+
+
+# --- hunt -------------------------------------------------------------------
+
+_ALL_SOURCES = ("w", "cc", "urlscan", "otx", "crawl", "sitemap", "js")
+_PASSIVE_KEYS = frozenset({"w", "cc", "urlscan", "otx"})
+_ACTIVE_KEYS = frozenset({"crawl", "sitemap", "js"})
+
+
+def _select_sources(sources_csv: str | None, *, passive_only: bool) -> list[str]:
+    if sources_csv:
+        requested = [s.strip() for s in sources_csv.split(",") if s.strip()]
+    else:
+        requested = list(_ALL_SOURCES)
+    unknown = [s for s in requested if s not in _PASSIVE_KEYS | _ACTIVE_KEYS]
+    if unknown:
+        raise typer.BadParameter(
+            f"unknown source(s): {', '.join(unknown)}; choose from {', '.join(_ALL_SOURCES)}"
+        )
+    if passive_only:
+        requested = [s for s in requested if s in _PASSIVE_KEYS]
+    # Stable order, de-duplicated.
+    return [k for k in _ALL_SOURCES if k in set(requested)]
+
+
+async def _run_hunt(
+    target: str,
+    *,
+    include_subdomains: bool,
+    passive_only: bool,
+    sources_csv: str | None,
+    depth: int,
+    max_urls: int,
+    rate: float,
+    concurrency: int,
+    canary: str,
+    scope_file: Path | None,
+    max_candidates: int,
+    out: Path,
+) -> HuntResult:
+    from rich.console import Console
+
+    from .differential.origin import Origin
+    from .discovery.active import CrawlSource, JsMineSource, SitemapSource
+    from .discovery.passive import PASSIVE_SOURCES
+    from .discovery.url_source import UrlSource
+    from .engine.hunt import run_hunt
+    from .engine.scanner import Scanner
+    from .engine.scope import Scope, ScopeViolation, target_host
+    from .report import render_recon, render_summary, write_report
+
+    if scope_file is not None:
+        scope = Scope.from_file(scope_file)
+    else:
+        scope = Scope.resolve(target, include_subdomains=include_subdomains)
+
+    host = target_host(target)
+    if not host or not scope.allows_host(host):
+        typer.echo(
+            f"Refused: target host {host!r} is out of scope ({scope.describe()})."
+        )
+        raise typer.Exit(2)
+
+    start = target if "://" in target else f"https://{target}"
+    _ensure_authorized(_authorized_flag.get(), host)
+
+    enabled = _select_sources(sources_csv, passive_only=passive_only)
+    trusted_base = Origin("https", host)
+
+    async with AsyncExitStack() as stack:
+        raw = await build_target_fetcher(start, stack)
+        scoped = _scoped(raw, scope, rate=rate, concurrency=concurrency)
+        canary_fetcher, canary_host, canary_base = await build_canary(canary, stack)
+        scanner = Scanner(
+            lab_fetcher=scoped,
+            canary_host=canary_host,
+            canary_fetcher=canary_fetcher,
+            canary_base=canary_base,
+        )
+
+        sources: list[UrlSource] = []
+        passive_enabled = [k for k in enabled if k in _PASSIVE_KEYS]
+        if passive_enabled:
+            client = await build_passive_client(stack)
+            sources.extend(PASSIVE_SOURCES[k](client) for k in passive_enabled)
+        for key in (k for k in enabled if k in _ACTIVE_KEYS):
+            if key == "crawl":
+                sources.append(
+                    CrawlSource(scoped, depth=depth, max_urls=max_urls, start_url=start)
+                )
+            elif key == "sitemap":
+                sources.append(SitemapSource(scoped, max_urls=max_urls, start_url=start))
+            elif key == "js":
+                sources.append(JsMineSource(scoped, start_url=start))
+
+        con = Console()
+
+        def progress(message: str) -> None:
+            con.print(f"[dim]·[/dim] {message}")
+
+        try:
+            result = await run_hunt(
+                scope=scope,
+                sources=sources,
+                scanner=scanner,
+                trusted_base=trusted_base,
+                scoped=scoped,
+                max_candidates=max_candidates,
+                progress=progress,
+            )
+        except ScopeViolation as exc:  # a discovery/scan step tried to leave scope
+            typer.echo(f"Refused mid-hunt: {exc}")
+            raise typer.Exit(2) from exc
+
+    write_report(list(result.findings), out)
+    render_recon(result.recon)
+    render_summary(list(result.findings))
+    return result
+
+
+@app.command()
+def hunt(
+    target: Annotated[
+        str, typer.Argument(help="Domain or subdomain to hunt (e.g. example.com).")
+    ],
+    include_subdomains: Annotated[
+        bool,
+        typer.Option("--include-subdomains", help="Widen an apex scope to *.domain."),
+    ] = False,
+    passive_only: Annotated[
+        bool, typer.Option("--passive-only", help="Only passive archive sources.")
+    ] = False,
+    sources: Annotated[
+        str | None,
+        typer.Option("--sources", help="Comma list: w,cc,urlscan,otx,crawl,sitemap,js."),
+    ] = None,
+    depth: Annotated[int, typer.Option("--depth", help="Crawl depth.")] = 2,
+    max_urls: Annotated[
+        int, typer.Option("--max-urls", help="Cap URLs per active source.")
+    ] = 500,
+    rate: Annotated[
+        float, typer.Option("--rate", help="Max requests/second per host.")
+    ] = _DEFAULT_RATE,
+    concurrency: Annotated[
+        int, typer.Option("--concurrency", help="Concurrent in-flight requests.")
+    ] = _DEFAULT_CONCURRENCY,
+    canary: Annotated[
+        str, typer.Option("--canary", help="'local' (in-process sink) or a canary base URL.")
+    ] = "local",
+    scope: Annotated[
+        Path | None,
+        typer.Option("--scope", help="Scope file override (one host per line)."),
+    ] = None,
+    max_candidates: Annotated[
+        int, typer.Option("--max-candidates", help="Cap candidates handed to the scanner.")
+    ] = 200,
+    out: Annotated[
+        Path, typer.Option("--out", help="Output report directory.")
+    ] = Path("redirectible-report"),
+    authorized: Annotated[
+        bool, typer.Option("--authorized", help="Acknowledge authorized use (skips the prompt).")
+    ] = False,
+) -> None:
+    """Discover a host's URLs, filter to redirect candidates, and scan them."""
+    _authorized_flag.set(authorized)
+    asyncio.run(
+        _run_hunt(
+            target,
+            include_subdomains=include_subdomains,
+            passive_only=passive_only,
+            sources_csv=sources,
+            depth=depth,
+            max_urls=max_urls,
+            rate=rate,
+            concurrency=concurrency,
+            canary=canary,
+            scope_file=scope,
+            max_candidates=max_candidates,
             out=out,
         )
     )

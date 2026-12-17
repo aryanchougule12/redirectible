@@ -2,10 +2,38 @@
 
 from __future__ import annotations
 
+from typing import Protocol
+
 from rich.console import Console
 from rich.table import Table
 
 from ..engine.finding import Finding, Severity
+
+
+class _SourceView(Protocol):
+    @property
+    def key(self) -> str: ...
+    @property
+    def urls(self) -> int: ...
+    @property
+    def error(self) -> str | None: ...
+
+
+class _ReconView(Protocol):
+    @property
+    def scope(self) -> str: ...
+    @property
+    def sources(self) -> tuple[_SourceView, ...]: ...
+    @property
+    def discovered(self) -> int: ...
+    @property
+    def candidates(self) -> int: ...
+    @property
+    def scope_dropped(self) -> int: ...
+    @property
+    def scope_refusals(self) -> int: ...
+    @property
+    def dedup_ratio(self) -> float: ...
 
 _SEVERITY_STYLE = {
     Severity.CRITICAL: "bold red",
@@ -41,6 +69,40 @@ def summary_table(findings: list[Finding]) -> Table:
             "✓" if f.reproduced else "-",
         )
     return table
+
+
+def recon_table(recon: _ReconView) -> Table:
+    """A per-source discovery table for the recon phase of a hunt."""
+    table = Table(title="redirectible — recon", header_style="bold")
+    table.add_column("Source")
+    table.add_column("In-scope URLs", justify="right")
+    table.add_column("Note")
+    for source in recon.sources:
+        note = "" if source.error is None else f"[yellow]{source.error}[/yellow]"
+        table.add_row(source.key, str(source.urls), note)
+    return table
+
+
+def render_recon(recon: _ReconView, console: Console | None = None) -> None:
+    """Print the recon summary: scope, per-source counts, candidates, dedup."""
+    con = console or Console()
+    con.print(f"[bold]Scope:[/bold] {recon.scope}")
+    con.print(recon_table(recon))
+    con.print(
+        f"Discovered {recon.discovered} in-scope URL(s) -> "
+        f"{recon.candidates} candidate(s) after filter + dedup "
+        f"(dedup collapsed {recon.dedup_ratio * 100:.0f}%)."
+    )
+    if recon.scope_dropped:
+        con.print(
+            f"[green]Scope lock dropped {recon.scope_dropped} off-scope URL(s) "
+            f"before any were tested.[/green]"
+        )
+    if recon.scope_refusals:
+        con.print(
+            f"[green]Scope lock refused {recon.scope_refusals} off-scope "
+            f"request(s) at the fetch gate.[/green]"
+        )
 
 
 def render_summary(findings: list[Finding], console: Console | None = None) -> None:

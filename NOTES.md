@@ -297,3 +297,42 @@ confidence.
   honestly, not inflated.
 - **Gate (full tree): ruff clean · mypy --strict 50 files · 202 pytest passed ·
   bench exit 0.** README benchmark table == `redirectible bench` output exactly.
+
+## Step 7 — Recon / Hunt mode (`redirectible hunt <domain>`)
+
+One batch command: resolve+lock scope → discover (passive + active) → central
+scope gate → candidate filter + template dedup → existing scan engine → one
+report with a recon section above the findings table.
+
+- **Scope (engine/scope.py):** `Scope.resolve(target, include_subdomains)` —
+  apex→apex-only by default, `*.apex` with the flag; a subdomain is always
+  locked to that host; PSL-aware (tldextract), so `evil-bbc.com` /
+  `bbc.com.evil.com` are rejected. `query_domain` / `subdomains_in_scope` tell
+  providers what to query. The orchestrator re-applies `scope.allows` to the
+  whole union (hard invariant) — never trusts a source — and `ScopedFetcher` is
+  the per-request backstop.
+- **Passive (discovery/passive/):** wayback `w`, commoncrawl `cc`, urlscan,
+  otx. Each is an async `UrlSource` over an `httpx.AsyncClient`, bounded pages,
+  retry-with-jitter, drops off-scope at the source. NOT reachable from the
+  sandbox → tested with respx mocks + recorded fixtures (tests/fixtures/).
+- **Active (discovery/active/):** `crawl` (BFS, depth/max-urls, robots-aware,
+  same-scope only), `sitemap` (robots `Sitemap:` + sitemap.xml, index
+  recursion), `js` (mines `<script src>` for sink/URL literals). Drive the
+  shared `ScopedFetcher(ProbeScheduler(fetcher))` so discovery + scan share one
+  token bucket + scope gate. Lab extended with `/`, `/pages/more`, robots.txt,
+  sitemap.xml, `/static/app.js`, and an off-host `evil.example` decoy.
+- **Filter (discovery/filter.py):** keep if redirect-wordlist param OR
+  url-shaped value (encoded forms too); auth/SSO params + endpoints float to
+  top; template dedup (value placeholders + numeric/UUID path collapse).
+  `select_candidates_with_stats` returns the pre-dedup pair count for the ratio.
+- **Orchestrator (engine/hunt.py) + CLI (`hunt`):** `UrlSource` protocol is new
+  and distinct from the param `DiscoveryProvider`. `run_hunt(...)` → `HuntResult`
+  (recon + candidates + findings). Report gains `render_recon`.
+
+**Offline lab hunt (crawl,sitemap,js):** 15 discovered → 9 candidates (25%
+dedup) → 9 findings, 8 confirmed; auth params (RelayState, redirect_uri) at top
+L4_OOB_PROVEN. **Scope lock:** seeded source with 3 off-scope/lookalike URLs →
+scope_dropped=3, only the in-scope URL scanned, fetcher only touched
+trusted.com. **Synthetic dedup:** 151 URLs → 3 candidates (98%). Bench
+UNCHANGED (14/16=88%, FP0, 706). Gate: ruff clean · mypy --strict 68 files ·
+245 pytest · bench exit 0.
