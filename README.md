@@ -210,6 +210,7 @@ cat report/findings/*/poc.md
 | `redirectible hunt <domain> --stream` | Same, but discovery → filter → scan run concurrently with findings streaming out live. |
 | `gau <domain> \| redirectible hunt <domain> --stdin` | Feed a URL list from stdin instead of discovering (composes with `--stream`). |
 | `redirectible hunt <domain> --targets-file urls.txt` | Feed a URL list from a file instead of discovering. |
+| `redirectible tui` | Launch the live interactive TUI: source toggles, URL cap, streaming findings. |
 | `redirectible scan <url>` | Discover params, probe, climb the ladder, write a report. |
 | `redirectible verify <url> --param P --payload X` | Run one payload and print its tier. |
 | `redirectible canary serve [--port]` | Run the out-of-band canary sink. |
@@ -288,6 +289,21 @@ while discovery is still going — findings print as they land.
 
 ```bash
 redirectible hunt example.com --stream --workers 8 --rate 10 --authorized
+```
+
+### Live TUI (`redirectible tui`)
+
+`redirectible tui` is an interactive front-end over the same streaming pipeline.
+Enter a target, toggle sources (or tick **All** / **Passive only**), set the
+URL cap / rate / concurrency / workers, optionally enable headless `--render`,
+tick the authorization box, and press **Start**. The screen shows per-source
+discovery counts, the discovery→candidate→scan funnel, and a findings table that
+fills the instant each confirmed finding lands — with a detail pane (payload,
+redirect chain, impact, PoC path). **Stop** triggers the pipeline's graceful
+drain. It drives `run_hunt_stream` directly and duplicates no scan logic.
+
+```bash
+redirectible tui
 ```
 
 ### Feeds (`--stdin` / `--targets-file`)
@@ -383,6 +399,15 @@ redirectible hunt example.com --targets-file urls.txt --authorized
   script-built SPA link) and tests measure recursion, the URL cap, loop-safe
   dedup, the scope lock against a lookalike host, and the headless path; the
   benchmark is unchanged (crawl fixtures are not scanned endpoints).
+- **Live interactive TUI** — shipped: `redirectible tui` is a [Textual](https://textual.textualize.io/)
+  front-end over the streaming pipeline. Pick sources (with All / Passive-only
+  toggles), set the URL cap, rate, concurrency and workers, tick authorization,
+  and watch per-source discovery counts, the discovery→candidate→scan funnel,
+  and confirmed findings fill a live table the instant each one hits L2+. Stop
+  uses the pipeline's own graceful drain. The front-end duplicates no scan logic:
+  it drives `run_hunt_stream` and reads its `on_finding` / `on_stat` callbacks.
+  Driven headlessly under Textual's Pilot against the lab, so CI proves findings
+  stream live without a screen.
 
 ## Documentation
 
