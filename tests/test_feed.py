@@ -231,6 +231,7 @@ class _SlowScanner:
         trusted_base: Origin,
         *,
         headers: dict[str, str] | None = None,
+        synthetic: bool = False,
     ) -> list[Finding]:
         await asyncio.sleep(self._delay)
         self._gap.scanned += 1

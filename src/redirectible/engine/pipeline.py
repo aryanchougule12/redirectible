@@ -50,7 +50,9 @@ from ..discovery.filter import (
     candidate_key,
     qualifying_params,
     rank_candidates,
+    url_template,
 )
+from ..discovery.synth import FuzzConfig, endpoint_synth_candidates
 from ..discovery.url_source import SourceError, UrlSource
 from .concurrency import SeenSet
 from .finding import Finding
@@ -85,6 +87,9 @@ class Stat:
     discovered: int = 0
     candidates: int = 0
     scanning: int = 0
+    #: Synthetic (active-fuzz) candidates queued so far. 0 when fuzz is off, so a
+    #: normal hunt's funnel telemetry is unchanged.
+    synth: int = 0
 
 
 StatFn = Callable[["Stat"], None]
@@ -100,6 +105,7 @@ class ParamScanner(Protocol):
         trusted_base: Origin,
         *,
         headers: dict[str, str] | None = None,
+        synthetic: bool = False,
     ) -> list[Finding]: ...
 
 
@@ -140,7 +146,8 @@ class _Counters:
     discovered: int = 0  # distinct in-scope URLs
     scope_dropped: int = 0  # distinct URLs refused by the scope gate
     qualifying: int = 0  # (url, param) pairs that qualified, pre-dedup
-    candidates: int = 0  # distinct candidates handed to the scanner
+    candidates: int = 0  # distinct real candidates handed to the scanner
+    synth: int = 0  # distinct synthetic (active-fuzz) candidates queued
     scanning: int = 0  # candidates a scan worker has picked up
 
 
@@ -155,6 +162,7 @@ async def run_hunt_stream(
     workers: int = 4,
     queue_size: int = 64,
     max_candidates: int | None = None,
+    fuzz: FuzzConfig | None = None,
     progress: ProgressFn | None = None,
     on_finding: FindingFn | None = None,
     on_stat: StatFn | None = None,
@@ -174,6 +182,7 @@ async def run_hunt_stream(
     """
     emit = progress or _noop
     emit_stat = on_stat or _noop_stat
+    fuzz = fuzz or FuzzConfig()
     seen = seen if seen is not None else SeenSet()
     shutdown = shutdown if shutdown is not None else asyncio.Event()
     counters = _Counters()
@@ -196,8 +205,16 @@ async def run_hunt_stream(
                 discovered=counters.discovered,
                 candidates=counters.candidates,
                 scanning=counters.scanning,
+                synth=counters.synth,
             )
         )
+
+    # Active-fuzz bookkeeping (all touched only inside the single filter worker,
+    # so no lock is needed): real params already seen per endpoint template (so a
+    # synthesized param never duplicates an observed one), and how many distinct
+    # templates have been synthesized (the max_endpoints budget).
+    real_by_tpl: dict[str, set[str]] = {}
+    synth_tpl_count = 0
 
     async def produce(index: int, source: UrlSource) -> None:
         produced = 0
@@ -241,6 +258,16 @@ async def run_hunt_stream(
             emit_funnel()
             await cand_q.put(url)
 
+    async def enqueue(cand: Candidate) -> None:
+        # Negative priority => higher CandidatePriority is served first, so
+        # auth/SSO candidates are tested first even mid-stream. A fixed +offset on
+        # synthetic candidates keeps every one of them behind every real one in
+        # the queue (real sort -3..-1, synth 997..999, sentinel 1<<30 last).
+        offset = 1000 if cand.synthetic else 0
+        await scan_q.put(
+            _ScanItem(sort=-int(cand.priority) + offset, seq=next(seq), candidate=cand)
+        )
+
     async def filter_rank() -> None:
         capped = False
         while True:
@@ -255,19 +282,48 @@ async def run_hunt_stream(
                 counters.qualifying += 1
                 if not seen.first_time(("cand", *candidate_key(url, name))):
                     continue
+                if fuzz.enabled:
+                    real_by_tpl.setdefault(url_template(url), set()).add(name.lower())
                 if capped:
                     continue
                 cand = Candidate(url=url, param=name, priority=priority)
                 counters.candidates += 1
                 emit_funnel()
                 collected_candidates.append(cand)
-                # Negative priority => higher CandidatePriority is served first,
-                # so auth/SSO candidates are tested first even mid-stream.
-                await scan_q.put(
-                    _ScanItem(sort=-int(priority), seq=next(seq), candidate=cand)
-                )
+                await enqueue(cand)
                 if max_candidates is not None and counters.candidates >= max_candidates:
                     capped = True
+
+            if fuzz.enabled:
+                await synthesize_for(url)
+
+    async def synthesize_for(url: str) -> None:
+        """Synthesize fuzz candidates for one endpoint, once per template.
+
+        Gated so each template is synthesized a single time (on its first URL),
+        the number of distinct synthesized templates is capped at
+        ``max_endpoints``, and the global synthetic total is capped at
+        ``max_synth_candidates``. Synthetic candidates flow through the same
+        queues, dedup and rate limiter as real ones; only their queue priority
+        (behind every real candidate) and their provenance flag differ.
+        """
+        nonlocal synth_tpl_count
+        template = url_template(url)
+        if not seen.first_time(("synthtpl", template)):
+            return
+        if synth_tpl_count >= max(fuzz.max_endpoints, 0):
+            return
+        synth_tpl_count += 1
+        skip = real_by_tpl.get(template, set())
+        for cand in endpoint_synth_candidates(url, fuzz, skip_params=skip):
+            if counters.synth >= max(fuzz.max_synth_candidates, 0):
+                return
+            if not seen.first_time(("cand", *candidate_key(cand.url, cand.param, True))):
+                continue
+            counters.synth += 1
+            emit_funnel()
+            collected_candidates.append(cand)
+            await enqueue(cand)
 
     async def scan_worker() -> None:
         while True:
@@ -277,7 +333,9 @@ async def run_hunt_stream(
             cand = item.candidate
             counters.scanning += 1
             emit_funnel()
-            group = await scanner.scan_param(cand.url, cand.param, trusted_base)
+            group = await scanner.scan_param(
+                cand.url, cand.param, trusted_base, synthetic=cand.synthetic
+            )
             for finding in group:
                 await findings_q.put(finding)
 
@@ -318,6 +376,7 @@ async def run_hunt_stream(
         qualifying=counters.qualifying,
         scope_dropped=counters.scope_dropped,
         scope_refusals=len(scoped.refusals),
+        synth_candidates=counters.synth,
     )
     return HuntResult(
         recon=recon,
