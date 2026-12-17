@@ -782,6 +782,19 @@ def bench(
 
 
 @app.command()
+def tui() -> None:
+    """Launch the live interactive TUI (source toggles, URL cap, streaming findings).
+
+    A front-end over the streaming pipeline: pick sources, set the URL cap and
+    rate, tick the authorization box, and watch discovery counts, the candidate
+    funnel, and confirmed findings fill in live. Stop drains gracefully.
+    """
+    from .tui import run_tui
+
+    run_tui()
+
+
+@app.command()
 def version() -> None:
     """Print the installed version."""
     from importlib.metadata import version as _version

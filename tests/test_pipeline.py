@@ -430,5 +430,50 @@ async def test_scope_gate_drops_offscope_in_stream() -> None:
     assert not any("evil" in entry for entry, _ in counting.calls)
 
 
+async def test_on_stat_is_pure_telemetry_and_is_emitted() -> None:
+    # Attaching the on_stat telemetry callback must not change which findings
+    # the stream produces (it is read-only wiring), and it must actually emit
+    # per-source counts and the discovery->candidate->scan funnel.
+    from redirectible.engine.pipeline import Stat
+
+    plain_scoped = _scoped_lab()
+    without = await run_hunt_stream(
+        scope=Scope.resolve(_HOST),
+        sources=_active_sources(plain_scoped),
+        scanner=_scanner(plain_scoped),
+        trusted_base=Origin("https", _HOST),
+        scoped=plain_scoped,
+        workers=4,
+        queue_size=8,
+    )
+
+    stats: list[Stat] = []
+    teled_scoped = _scoped_lab()
+    with_stats = await run_hunt_stream(
+        scope=Scope.resolve(_HOST),
+        sources=_active_sources(teled_scoped),
+        scanner=_scanner(teled_scoped),
+        trusted_base=Origin("https", _HOST),
+        scoped=teled_scoped,
+        workers=4,
+        queue_size=8,
+        on_stat=stats.append,
+    )
+
+    plain = {_vuln_identity(f) for f in without.findings if f.confirmed}
+    teled = {_vuln_identity(f) for f in with_stats.findings if f.confirmed}
+    assert plain and teled == plain  # identical findings with or without telemetry
+
+    assert {s.kind for s in stats} == {"source", "funnel"}
+    # Per-source counts cover every active source.
+    sourced = {s.source for s in stats if s.kind == "source"}
+    assert {"crawl", "sitemap", "js"} <= sourced
+    # The funnel only ever moves forward: discovered >= candidates >= scanning.
+    funnels = [s for s in stats if s.kind == "funnel"]
+    assert funnels, "expected funnel telemetry"
+    last = funnels[-1]
+    assert last.discovered >= last.candidates >= last.scanning >= 0
+
+
 if __name__ == "__main__":  # pragma: no cover
     raise SystemExit(pytest.main([__file__, "-q"]))

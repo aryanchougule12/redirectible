@@ -678,3 +678,41 @@ a browser), so recall does not rise and the baseline stays 0.92 — on purpose.
 
 Benchmark unchanged: 42 endpoints (25 vuln / 17 safe), recall 23/25 = 92%, FP 0.
 Gate green: ruff, mypy --strict, pytest, bench exit 0.
+
+## Expansion — live interactive TUI (`redirectible tui`)
+
+A front-end over the streaming pipeline — no scan logic duplicated. `src/
+redirectible/tui.py` is a Textual app that reads a form (target, source
+checkboxes with All / Passive-only, Max-URLs, rate/concurrency/workers,
+`--render`, an authorization tick, Start/Stop) into a `RunConfig`, then drives
+`run_hunt_stream` and renders what its callbacks report.
+
+- **Pipeline telemetry (`on_stat`):** `engine/pipeline.py` gained an optional
+  `on_stat: StatFn | None = None` plus a frozen `Stat` (kind `"source"` →
+  per-source count; kind `"funnel"` → running discovered/candidates/scanning).
+  Default `None` → never called, pipeline behaviour identical, so the
+  batch==stream finding equivalence is untouched. Proved by
+  `test_on_stat_is_pure_telemetry_and_is_emitted`: same confirmed-finding set
+  with and without a consumer, and the funnel only moves forward
+  (discovered ≥ candidates ≥ scanning).
+- **Front-end only:** `assemble_sources` mirrors the hunt CLI's source build
+  (the Max-URLs field feeds `CrawlSource(max_urls=…)`; `--render` toggles the
+  headless path). A `HuntRunner` assembles scope/fetcher/scanner/sources; the
+  default builds real network fetchers, tests inject one driving the in-process
+  lab. The run is an `asyncio.Task` on the app loop; callbacks post Textual
+  messages (`FindingArrived`, `StatUpdate`, `ProgressLine`, `RunFinished`,
+  `RunFailed`) that the app pumps on the same loop. Stop sets the pipeline's own
+  `shutdown` event (the same graceful drain as the CLI's SIGINT).
+- **Gotcha:** `App` already owns `_running` and `_shutdown` instance attributes
+  (the framework's own flags); shadowing them silently broke the run. The hunt
+  flag is `_hunt_running` and the drain event `_stop_event`.
+- **Tests (`tests/test_tui.py`, Textual Pilot, offline against the lab):** a run
+  streams confirmed findings into the table (incl. `/vuln/startswith`); source
+  checkboxes change the active source set; the Max-URLs field reaches the
+  built `CrawlSource`; All / Passive-only map to the right keys; Stop drains to
+  a complete, error-free `HuntResult`. CI can't show a live screen, so these
+  prove live behaviour headlessly.
+
+Benchmark unchanged: 42 endpoints (25 vuln / 17 safe), recall 23/25 = 92%, FP 0
+(the TUI adds no scanned endpoints). Gate green: ruff, mypy --strict, pytest,
+bench exit 0.

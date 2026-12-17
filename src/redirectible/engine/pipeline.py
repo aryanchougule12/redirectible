@@ -62,6 +62,34 @@ ProgressFn = Callable[[str], None]
 FindingFn = Callable[[Finding], None]
 
 
+@dataclass(frozen=True)
+class Stat:
+    """A live telemetry snapshot emitted as the pipeline runs.
+
+    Two kinds, both carrying every field so a consumer can read whichever it
+    cares about:
+
+    * ``kind="source"`` -- one discovery source just finished; ``source`` is its
+      key and ``source_urls`` the in-scope URL count it produced.
+    * ``kind="funnel"`` -- the discovery->candidate->scan funnel moved;
+      ``discovered`` / ``candidates`` / ``scanning`` are the running totals.
+
+    This is read-only telemetry for a live front-end (the TUI). It never changes
+    which URLs are fetched or which findings are produced, so the batch==stream
+    equivalence is untouched whether or not a consumer is attached.
+    """
+
+    kind: str
+    source: str | None = None
+    source_urls: int = 0
+    discovered: int = 0
+    candidates: int = 0
+    scanning: int = 0
+
+
+StatFn = Callable[["Stat"], None]
+
+
 class ParamScanner(Protocol):
     """The slice of :class:`~redirectible.engine.scanner.Scanner` the pool needs."""
 
@@ -100,6 +128,10 @@ def _noop(_message: str) -> None:
     return None
 
 
+def _noop_stat(_stat: Stat) -> None:
+    return None
+
+
 @dataclass
 class _Counters:
     """Everything the recon summary needs, accumulated as the pipeline runs."""
@@ -109,6 +141,7 @@ class _Counters:
     scope_dropped: int = 0  # distinct URLs refused by the scope gate
     qualifying: int = 0  # (url, param) pairs that qualified, pre-dedup
     candidates: int = 0  # distinct candidates handed to the scanner
+    scanning: int = 0  # candidates a scan worker has picked up
 
 
 async def run_hunt_stream(
@@ -124,6 +157,7 @@ async def run_hunt_stream(
     max_candidates: int | None = None,
     progress: ProgressFn | None = None,
     on_finding: FindingFn | None = None,
+    on_stat: StatFn | None = None,
     shutdown: asyncio.Event | None = None,
 ) -> HuntResult:
     """Run the streaming pipeline and return the same :class:`HuntResult` as batch.
@@ -132,8 +166,14 @@ async def run_hunt_stream(
     scanner produces it (the live reporter hooks in here); the returned
     ``HuntResult`` also carries the full, batch-sorted finding list so callers
     can compare or write a final report.
+
+    ``on_stat`` is optional read-only telemetry (per-source counts and the
+    discovery->candidate->scan funnel) for a live front-end. Default ``None``
+    means it is never called and the pipeline behaves identically, so the
+    batch==stream finding equivalence holds with or without a consumer.
     """
     emit = progress or _noop
+    emit_stat = on_stat or _noop_stat
     seen = seen if seen is not None else SeenSet()
     shutdown = shutdown if shutdown is not None else asyncio.Event()
     counters = _Counters()
@@ -149,6 +189,16 @@ async def run_hunt_stream(
     scan_q: asyncio.PriorityQueue[_ScanItem] = asyncio.PriorityQueue(maxsize=queue_size)
     findings_q: asyncio.Queue[Finding | _Sentinel] = asyncio.Queue(maxsize=queue_size)
 
+    def emit_funnel() -> None:
+        emit_stat(
+            Stat(
+                kind="funnel",
+                discovered=counters.discovered,
+                candidates=counters.candidates,
+                scanning=counters.scanning,
+            )
+        )
+
     async def produce(index: int, source: UrlSource) -> None:
         produced = 0
         error: str | None = None
@@ -163,6 +213,7 @@ async def run_hunt_stream(
         source_counts[index] = SourceCount(source.key, produced, error)
         note = f" ({error})" if error else ""
         emit(f"{source.key}: {produced} URL(s){note}")
+        emit_stat(Stat(kind="source", source=source.key, source_urls=produced))
 
     async def produce_all() -> None:
         # All producers run concurrently; one sentinel closes the scope stage
@@ -187,6 +238,7 @@ async def run_hunt_stream(
                 counters.scope_dropped += 1
                 continue
             counters.discovered += 1
+            emit_funnel()
             await cand_q.put(url)
 
     async def filter_rank() -> None:
@@ -207,6 +259,7 @@ async def run_hunt_stream(
                     continue
                 cand = Candidate(url=url, param=name, priority=priority)
                 counters.candidates += 1
+                emit_funnel()
                 collected_candidates.append(cand)
                 # Negative priority => higher CandidatePriority is served first,
                 # so auth/SSO candidates are tested first even mid-stream.
@@ -222,6 +275,8 @@ async def run_hunt_stream(
             if item.candidate is None:
                 return
             cand = item.candidate
+            counters.scanning += 1
+            emit_funnel()
             group = await scanner.scan_param(cand.url, cand.param, trusted_base)
             for finding in group:
                 await findings_q.put(finding)
