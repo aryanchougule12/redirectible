@@ -835,7 +835,8 @@ _INDEX_HTML = r"""<!DOCTYPE html>
       </div>
     </div>
     <div class="inventory-toolbar">
-      <input type="text" id="candidate-search" placeholder="Filter URL, parameter, source or reason…" />
+      <input type="text" id="candidate-search"
+        placeholder="Filter URL, parameter, source or reason…" />
       <select id="candidate-status-filter">
         <option value="all">All statuses</option>
         <option value="queued">Queued</option>
