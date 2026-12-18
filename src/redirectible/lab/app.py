@@ -138,9 +138,9 @@ def _register_sinks(app: FastAPI) -> None:
         return _rejected()
 
     async def sink_dangerous(request: Request) -> Response:
-        # Guard only blocks "://", so dangerous schemes (javascript:, data:)
-        # slip through. Reflected into a client-side navigation sink, that is an
-        # open redirect that escalates to script execution.
+        # Guard only blocks "://", so dangerous schemes pass into this
+        # client-side navigation sink. A real browser must verify execution;
+        # static reflection alone is not proof of script execution.
         value = request.query_params.get("next")
         guard = _PANEL_BY_NAME["denylist_scheme_separator"]
         if value is not None and guard.allows(value, TRUSTED_HOST, TRUSTED_SCHEME):

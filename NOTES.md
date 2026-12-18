@@ -183,10 +183,12 @@ dangerous / JS-not-followable / loop / max; verdict = final origin.
 ### `engine/verify.py` (Part C) — the ladder
 `L0` param feeds sink (vs benign sentinel) · `L1` an entry surface resolves
 (browser-truth) to the canary · `L2` chain's final origin == canary · `L3`
-real headless browser lands on canary (`browser_verify.py`, guarded: no
-Chromium → **SKIPPED**, never FAILED) · `L4` the canary sink independently
-logged this probe's one-time nonce. **L2 vs L4**: L2 is *our* computation, L4
-is an *independent* observation — only L4 is "proven". `canary_payload.py`
+real headless browser lands on the canary or observes the exact per-probe DOM
+marker after a JavaScript-scheme value executes in a JS sink. A missing marker
+is a failed check; unavailable Chromium is **SKIPPED**. `L4` the canary sink
+independently logged this probe's one-time nonce. **L2 vs L4**: L2 is our computed chain
+verdict; L4 independently proves a request reached the canary. For client-side
+script execution, L3's exact DOM marker is separate browser evidence. `canary_payload.py`
 mints 6 nonce-carrying shapes (userinfo, fragment, single-slash,
 protocol-relative, backslash, backslash-authority).
 
@@ -201,14 +203,17 @@ confirmation (in scanner): re-verify every L2+ hit with a fresh nonce.
 ### `engine/finding.py` + `scanner.py` (Part E)
 `Finding` (pydantic, frozen): target, param, payload, surface, chain[],
 confidence_tier, fooled_validators, disagreement_score, canary_nonce/seen,
-dangerous, severity, reproduced, stop_reason, timestamp. Severity: base = Medium;
+dangerous, script_execution_candidate, script_execution_confirmed, severity,
+reproduced, stop_reason, timestamp. Severity: base = Medium;
 auth/SSO param (`redirect_uri`, `RelayState`, `return`, `callback`, `state`) =
-High; dangerous scheme **at a client-side (js) sink** = Critical (`javascript:`)
-— a `javascript:` in a `Location` header is inert and does *not* escalate.
+High; a dangerous scheme at a JS sink remains an unconfirmed candidate until
+Playwright observes its unique DOM marker. Only browser-confirmed execution is
+Critical (`javascript:`); a `javascript:` in a `Location` header is inert and
+does *not* escalate.
 `scan_param`: baseline+negative → ranked nonce payloads (one fresh nonce per
-shape + dangerous-scheme payloads) → verify concurrently → keep strongest by
-(severity, tier) → double-confirm L2+ → emit. `scan()` sorts by severity then
-confidence.
+shape + dangerous-scheme marker payload) → verify concurrently → keep strongest
+by (severity, tier) → double-confirm L2+ redirects and browser-confirmed script
+execution with fresh evidence → emit. `scan()` sorts by severity then confidence.
 
 ### Checkpoint results (re-verified against the live lab + canary)
 - Full-lab scan: 12/16 vuln → **L4_OOB_PROVEN** (startswith, substring,
@@ -216,8 +221,9 @@ confidence.
   denylist_http_prefix, sink_location/refresh/meta, sink_chain_3hop,
   sink_authed); **2 → L2** (netloc_endswith, hostname_endswith — authority-
   suffix idioms admit no clean nonce path); **sink_js → L1** (needs a browser
-  to follow); **sink_dangerous → L0 + Critical** (`javascript:` XSS). 14
-  confirmed (L2+). **All 10 safe endpoints silent.**
+  to follow); **sink_dangerous** remains an unconfirmed JS-sink candidate unless
+  the browser observes its execution marker. The previous L0 + Critical label
+  is superseded by Stage 5 below. 14 confirmed (L2+). **All 10 safe endpoints silent.**
 - L4 proof is real: canary JSONL logs the finding's nonce with Referer = the
   exact probe URL, e.g. `path "/<nonce>"`, `referer
   "http://lab.test/vuln/startswith?next=https%3A%2F%2Ftrusted.com%40evil.example%2F<nonce>"`.
@@ -228,6 +234,15 @@ confidence.
 - L3 Playwright: package imports; **no Chromium binary in this sandbox**
   (`PLAYWRIGHT_DOWNLOAD_HOST=127.0.0.1:1`), so L3 reports SKIPPED by design.
 - Gate: ruff clean · mypy --strict **39 files** · **171 pytest passed**.
+
+### Stage 5 correction (PR #30)
+
+Static reflection of a dangerous scheme is not evidence that the browser ran it.
+The scanner now sends a quote-free JavaScript payload that writes a unique,
+per-probe value to a local DOM attribute. Playwright reads that exact attribute,
+and double-confirmation uses a fresh marker. Without an observed marker, the
+result is not labelled XSS/Critical. The no-browser benchmark keeps the JS sink
+as an unconfirmed candidate; it does not promote it to confirmed recall.
 
 ## Step 5 — Discovery, evidence bundles, SARIF, scoped CLI
 

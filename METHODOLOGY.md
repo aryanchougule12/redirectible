@@ -78,8 +78,9 @@ target (the surface is part of the finding). `extract_targets`
   `location.assign(…)`, `location.replace(…)`, `window.open(…)`, and the
   equivalents on every window proxy (`window`/`self`/`top`/`parent`/`document`),
   e.g. `document.location = "…"` or `self.location.href = "…"`. A URL *literal*
-  is required; a bare `var location = "…"` is not a sink. These need a real
-  browser to follow, so they confirm at L1 (entry surface) headlessly.
+  is required; a bare `var location = "…"` is not a sink. Static resolution can
+  identify an L1 candidate; real-browser L3 observation is required to prove a
+  JavaScript-scheme payload executed.
 - **DOM-based gadgets** — a sink fed by an attacker-influenceable DOM *source*
   (`location.hash`/`search`/…, `document.URL`/…, `window.name`) with no URL
   literal. Detected by `extract_dom_sinks` and reported as browser-required
@@ -106,7 +107,9 @@ target specific parser gaps, including:
   browser folds `\`→`/`, making it scheme-relative `//evil.example` — off-site —
   and it still lands on a clean `/<nonce>`, so it confirms out of band with no
   browser)
-- dangerous schemes — `javascript:` / `data:` (escalate to XSS when a client-side sink executes them)
+- dangerous schemes — `javascript:` / `data:` (remain candidates at a JS sink
+  until a real browser confirms execution with a unique per-probe DOM marker;
+  only confirmed execution is classified as XSS)
 
 Each primitive is parameterised by the trusted base and the attacker (canary)
 host, so the same grammar adapts to any target. L4-capable payloads additionally
@@ -167,8 +170,10 @@ reported as a confirmed finding.
 - **L2 CHAIN** — following the actual redirect chain lands off-site on the
   attacker origin. (The chain follower stops at the first off-site hop; it never
   fetches the attacker host itself.)
-- **L3 BROWSER** — an optional real headless-browser navigation reaches the
-  attacker origin. Requires Chromium; degrades to a clean skip otherwise.
+- **L3 BROWSER** — an optional real browser either reaches the attacker origin
+  or observes the exact per-probe DOM marker after a JavaScript-scheme value
+  executes in a JS navigation sink. A missing marker is a failed check;
+  unavailable Chromium degrades to a clean skip.
 - **L4 OOB_PROVEN** — an independent canary sink logged this probe's one-time
   nonce.
 
@@ -191,7 +196,9 @@ ladder — the consequence is marked **proven** only when the scan established i
 never inferred from the shape of the parameter alone:
 
 - **Client-side code execution** — a dangerous-scheme payload reaches a
-  script sink (CWE-79).
+  script sink (CWE-79). Static reflection is only a candidate; impact is proven
+  only when a real browser observes the payload's unique DOM marker. A missing
+  marker remains unproven and is not called XSS/Critical.
 - **OAuth code / token theft** — the redirect sits on a `redirect_uri`-family
   parameter, or the target is an OAuth/OIDC authorize request. *Proven* when the
   canary's own hit log shows an `code`/`access_token`/`id_token` arriving at the
