@@ -26,6 +26,7 @@ from redirectible.detect import ProbeResponse
 from redirectible.differential.origin import Origin
 from redirectible.discovery.active import CrawlSource, JsMineSource, SitemapSource
 from redirectible.discovery.filter import url_template
+from redirectible.discovery.param_wordlist import parameter_family
 from redirectible.discovery.synth import FuzzConfig
 from redirectible.discovery.url_source import UrlSource
 from redirectible.engine.concurrency import HostRateLimiter, RateLimitedFetcher
@@ -191,6 +192,7 @@ async def test_candidate_telemetry_tracks_queue_admission_and_scan_lifecycle() -
     }
     assert all(stat.source == "fixture" for stat in admitted)
     assert all(stat.priority for stat in admitted)
+    assert all(stat.family == parameter_family(stat.param) for stat in admitted)
     assert all(not stat.synthetic for stat in admitted)
 
     for stat in admitted:
