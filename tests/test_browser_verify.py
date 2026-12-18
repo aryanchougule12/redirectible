@@ -10,6 +10,19 @@ from redirectible.engine.browser_verify import browser_check
 from redirectible.engine.inject import ProbeRequest
 
 
+async def test_browser_check_skips_sensitive_headers() -> None:
+    from redirectible.engine.verify import L3Outcome
+
+    request = ProbeRequest(
+        url="https://target.example/redirect",
+        method="GET",
+        headers={"x-session": "session-secret"},
+    )
+    result = await browser_check(request)
+    assert result.outcome is L3Outcome.SKIPPED
+    assert "auth/session headers" in result.detail
+
+
 async def test_browser_check_replays_method_headers_and_body(monkeypatch: Any) -> None:
     captured: dict[str, Any] = {}
 
@@ -58,7 +71,7 @@ async def test_browser_check_replays_method_headers_and_body(monkeypatch: Any) -
     request = ProbeRequest(
         url="https://target.example/redirect",
         method="POST",
-        headers={"content-type": "application/json", "x-session": "cookie-marker"},
+        headers={"content-type": "application/json", "x-tenant-context": "tenant-marker"},
         body=b'{"next":"https://canary.example/nonce"}',
     )
     result = await browser_check(request)
@@ -66,6 +79,6 @@ async def test_browser_check_replays_method_headers_and_body(monkeypatch: Any) -
     assert result.final_host == "canary.example"
     assert captured["method"] == "POST"
     assert captured["post_data"] == request.body
-    assert captured["headers"]["x-session"] == "cookie-marker"
+    assert captured["headers"]["x-tenant-context"] == "tenant-marker"
     assert captured["headers"]["content-type"] == "application/json"
     assert captured["headers"]["user-agent"] == "test-browser"
