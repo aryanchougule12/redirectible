@@ -641,7 +641,10 @@ _INDEX_HTML = """<!DOCTYPE html>
         <label><input type="checkbox" id="all" /> All sources</label>
         <label><input type="checkbox" id="passive_only" /> Passive only</label>
       </div>
-      <div class="hint">Passive: Wayback, Common Crawl, urlscan, OTX. Active: on-host crawl, sitemap and JavaScript mining.</div>
+      <div class="hint">
+        Passive: Wayback, Common Crawl, urlscan, OTX. Active: on-host crawl, sitemap and
+        JavaScript mining.
+      </div>
     </fieldset>
     <fieldset>
       <legend>limits</legend>
@@ -670,7 +673,12 @@ _INDEX_HTML = """<!DOCTYPE html>
         <button type="button" id="stop" disabled>Stop</button>
       </div>
     </fieldset>
-    <noscript><div id="js-warning">JavaScript is disabled. Source options are visible, but Start, Stop, graph navigation and live updates require JavaScript. Enable JavaScript and refresh this page.</div></noscript>
+    <noscript>
+      <div id="js-warning">
+        JavaScript is disabled. Source options are visible, but Start, Stop, graph navigation
+        and live updates require JavaScript. Enable JavaScript and refresh this page.
+      </div>
+    </noscript>
     <div id="status" role="status" aria-live="polite">No run yet.</div>
     <div class="panel" id="sources_live"><span class="k">sources:</span> (waiting)</div>
     <div class="panel" id="funnel"><span class="k">funnel:</span>
@@ -1787,7 +1795,10 @@ function startHunt() {
   };
   ws.onerror = () => {
     if (runState !== "finished") {
-      setStatus("WebSocket connection failed. Confirm redirectible is running, then refresh.", true);
+      setStatus(
+        "WebSocket connection failed. Confirm redirectible is running, then refresh.",
+        true
+      );
       finish();
     }
   };
