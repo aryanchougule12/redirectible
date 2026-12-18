@@ -1,9 +1,9 @@
 """The scan loop: controls -> ranked nonce probes -> ladder -> double-confirm.
 
 ``scan_param`` is the heart of the engine. For one (endpoint, param) it runs the
-false-positive controls, then probes a ranked set of payloads -- each carrying
-its own one-time canary nonce so an out-of-band hit is attributable to exactly
-that probe -- climbs the L0-L4 ladder for each, keeps the strongest, and
+false-positive controls, then probes ranked nonce-bearing payloads so an
+independently observed canary hit can be attributed to exactly one probe. It
+climbs the L0-L4 ladder for each, keeps the strongest, and
 re-verifies every confirmed (L2+) hit with a fresh nonce before emitting it.
 Nothing that the baseline suppresses or the negative control flags is reported.
 """
