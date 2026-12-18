@@ -327,6 +327,8 @@ async def _run_scan(
     exact_host: bool = False,
     include_subdomains: bool = False,
     fuzz: FuzzConfig | None = None,
+    payload_packs: list[str] | None = None,
+    max_pack_candidates: int = 25,
 ) -> tuple[list[Finding], ScopedFetcher]:
     from urllib.parse import urlsplit
 
@@ -348,6 +350,15 @@ async def _run_scan(
             f"({scope.describe()}). No request sent."
         )
         raise typer.Exit(2)
+
+    from .mutators.packs import validate_payload_pack_selection
+
+    try:
+        validate_payload_pack_selection(
+            tuple(payload_packs or ()), browser_enabled=browser
+        )
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
 
     _ensure_authorized(_authorized_flag.get(), urlsplit(url).hostname or url)
 
@@ -385,6 +396,8 @@ async def _run_scan(
             canary_fetcher=canary_fetcher,
             canary_base=canary_base,
             browser_check=check,
+            payload_packs=tuple(payload_packs or ()),
+            max_pack_candidates=max_pack_candidates,
         )
         targets = [ScanTarget(url, p, trusted_base) for p in param_list]
         if fuzz is not None and fuzz.enabled:
@@ -468,6 +481,16 @@ def scan(
     fuzz_endpoints: Annotated[
         int, typer.Option("--fuzz-endpoints", help="Cap endpoints synthesized on.")
     ] = _DEFAULT_FUZZ_ENDPOINTS,
+    payload_packs: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--payload-pack",
+            help="Opt in to a versioned payload pack (repeatable); experimental packs are never default.",
+        ),
+    ] = None,
+    max_pack_candidates: Annotated[
+        int, typer.Option("--pack-max", min=1, help="Maximum generated candidates per selected pack.")
+    ] = 25,
 ) -> None:
     """Scan URL for parser-differential open redirects and write a report."""
     _authorized_flag.set(authorized)
@@ -487,6 +510,8 @@ def scan(
             exact_host=exact_host,
             include_subdomains=include_subdomains,
             fuzz=_build_fuzz(fuzz, fuzz_params, fuzz_max, fuzz_endpoints),
+            payload_packs=payload_packs,
+            max_pack_candidates=max_pack_candidates,
         )
     )
     typer.echo(f"\nReport written to {out}/")
@@ -555,6 +580,8 @@ async def _run_hunt(
     stdin: bool,
     targets_file: Path | None,
     fuzz: FuzzConfig | None = None,
+    payload_packs: list[str] | None = None,
+    max_pack_candidates: int = 25,
 ) -> HuntResult:
     from rich.console import Console
 
@@ -587,6 +614,15 @@ async def _run_hunt(
             f"Refused: target host {host!r} is out of scope ({scope.describe()})."
         )
         raise typer.Exit(2)
+
+    from .mutators.packs import validate_payload_pack_selection
+
+    try:
+        validate_payload_pack_selection(
+            tuple(payload_packs or ()), browser_enabled=browser
+        )
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
 
     start = target if "://" in target else f"https://{target}"
     _ensure_authorized(_authorized_flag.get(), host)
@@ -621,6 +657,8 @@ async def _run_hunt(
             canary_fetcher=canary_fetcher,
             canary_base=canary_base,
             browser_check=browser_check_fn,
+            payload_packs=tuple(payload_packs or ()),
+            max_pack_candidates=max_pack_candidates,
         )
 
         sources: list[UrlSource] = []
@@ -825,6 +863,16 @@ def hunt(
     fuzz_endpoints: Annotated[
         int, typer.Option("--fuzz-endpoints", help="Cap endpoints synthesized on.")
     ] = _DEFAULT_FUZZ_ENDPOINTS,
+    payload_packs: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--payload-pack",
+            help="Opt in to a versioned payload pack (repeatable); experimental packs are never default.",
+        ),
+    ] = None,
+    max_pack_candidates: Annotated[
+        int, typer.Option("--pack-max", min=1, help="Maximum generated candidates per selected pack.")
+    ] = 25,
 ) -> None:
     """Discover a host's URLs, filter to redirect candidates, and scan them.
 
@@ -863,6 +911,8 @@ def hunt(
             stdin=stdin,
             targets_file=targets_file,
             fuzz=_build_fuzz(fuzz, fuzz_params, fuzz_max, fuzz_endpoints),
+            payload_packs=payload_packs,
+            max_pack_candidates=max_pack_candidates,
         )
     )
     typer.echo(f"\nReport written to {out}/")

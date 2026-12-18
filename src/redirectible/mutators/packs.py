@@ -79,7 +79,7 @@ PAYLOAD_TECHNIQUES: tuple[PayloadTechnique, ...] = (
         mutator="userinfo_abuse",
         family="authority-userinfo",
         summary="Place a trusted-looking value in URL userinfo before a different host.",
-        source_urls=(OWASP_REDIRECT_CHEAT_SHEET, PORTSWIGGER_OAUTH),
+        source_urls=(OWASP_REDIRECT_CHEAT_SHEET, PORTSWIGGER_OAUTH, PORTSWIGGER_NEW_PAYLOADS),
         verification="L2_CHAIN",
         requires_browser=False,
         regression_test="tests/test_mutators.py::test_userinfo_abuse_emits_at_bypass",
@@ -351,6 +351,32 @@ def resolve_mutators(pack_ids: Sequence[str]) -> list[str]:
                 names.append(name)
                 seen.add(name)
     return names
+
+
+def payload_packs_require_browser(pack_ids: Sequence[str]) -> bool:
+    """Whether any selected technique requires a real browser verification."""
+    selected = set(resolve_mutators(pack_ids))
+    techniques = {
+        technique.mutator: technique for technique in PAYLOAD_TECHNIQUES
+    }
+    return any(
+        techniques[name].requires_browser
+        for name in selected
+        if name in techniques
+    )
+
+
+def validate_payload_pack_selection(
+    pack_ids: Sequence[str], *, browser_enabled: bool
+) -> None:
+    """Validate pack IDs and reject browser-required packs without L3 enabled."""
+    if not pack_ids:
+        return
+    resolve_mutators(pack_ids)
+    if payload_packs_require_browser(pack_ids) and not browser_enabled:
+        raise ValueError(
+            "selected payload pack contains browser-required techniques; pass --browser"
+        )
 
 
 def generate_from_packs(

@@ -185,13 +185,22 @@ verification rung, browser requirement, and a regression test. Inspect it with:
 ```bash
 redirectible payload-packs
 redirectible payload-packs --json
+
+# Explicitly opt into one pack during an authorized scan/hunt:
+redirectible scan https://authorized.example/redirect?next=/home \
+  --payload-pack url-authority --authorized
+redirectible hunt authorized.example --payload-pack url-authority --authorized
 ```
 
 The pack API (`generate_from_packs` / `generate_ranked_from_packs`) performs
 local generation and differential ranking only; it does not send requests.
-Selecting a pack is separate from running a scan. Every eventual live request
-must still pass the scanner's authorization acknowledgement, scope gate, shared
-rate limiter, and verification ladder.
+The repeatable `--payload-pack` option explicitly opts selected packs into
+`scan` or `hunt`. The default payload set is unchanged. Browser-required
+packs are rejected unless `--browser` is enabled, and their candidates are
+accepted only when the browser rung actually passes. `--pack-max` caps the
+generated candidates per injection surface (default 25). Every resulting live
+request still passes the scanner's authorization acknowledgement, scope gate,
+shared rate limiter, and verification ladder.
 
 The existing scanner default remains unchanged. The stable packs document the
 current mutator families; the WHATWG ASCII tab/LF/CR control-stripping pack is
