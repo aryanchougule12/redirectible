@@ -96,6 +96,11 @@ def parameter_family(name: str | None) -> str:
     return families[0] if families else "unknown"
 
 
+# These families influence queue ordering only. Severity classification remains
+# governed by the separate evidence/impact layer.
+HIGH_PRIORITY_PARAMETER_FAMILIES = frozenset({"oauth_oidc", "saml_sso"})
+
+
 # Keep synthesis intentionally small: its count multiplies by endpoint count.
 # Expanding observed-name recognition above does not expand active injection.
 SYNTH_PARAMS: tuple[str, ...] = (
