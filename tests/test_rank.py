@@ -104,7 +104,7 @@ def test_generate_ranked_from_packs_is_local_and_ranks_experimental_candidates()
         BASE, "evil.example", ["whatwg-control-strip"], depth=1
     )
     payloads = _payloads(ranked)
-    assert any("\\t" in payload or "\\n" in payload or "\\r" in payload for payload in payloads)
+    assert any("\t" in payload or "\n" in payload or "\r" in payload for payload in payloads)
     assert all(item.result.crosses_site for item in ranked)
     assert all(item.result.disagreement_score > 0 for item in ranked)
 
