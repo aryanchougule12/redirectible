@@ -469,7 +469,7 @@ async def test_on_stat_is_pure_telemetry_and_is_emitted() -> None:
     teled = {_vuln_identity(f) for f in with_stats.findings if f.confirmed}
     assert plain and teled == plain  # identical findings with or without telemetry
 
-    assert {s.kind for s in stats} == {"source", "funnel"}
+    assert {s.kind for s in stats} == {"source", "funnel", "url"}
     # Per-source counts cover every active source.
     sourced = {s.source for s in stats if s.kind == "source"}
     assert {"crawl", "sitemap", "js"} <= sourced
@@ -478,6 +478,14 @@ async def test_on_stat_is_pure_telemetry_and_is_emitted() -> None:
     assert funnels, "expected funnel telemetry"
     last = funnels[-1]
     assert last.discovered >= last.candidates >= last.scanning >= 0
+    # Each discovered in-scope URL is also emitted once as a live url event,
+    # carrying the URL and the source that found it.
+    url_stats = [s for s in stats if s.kind == "url"]
+    assert url_stats, "expected per-URL discovery telemetry"
+    assert all(s.url and s.source for s in url_stats)
+    assert all(_HOST in s.url for s in url_stats)
+    # One url event per discovered URL (deduped, in-scope) -- never more.
+    assert len(url_stats) == last.discovered
 
 
 # --- active fuzz (CP2) ------------------------------------------------------

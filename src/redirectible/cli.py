@@ -131,12 +131,12 @@ async def build_passive_client(stack: AsyncExitStack) -> httpx.AsyncClient:
 # --- shared helpers ---------------------------------------------------------
 
 
-def _load_scope(url: str, scope_file: Path | None) -> Scope:
+def _load_scope(url: str, scope_file: Path | None, *, exact_host: bool = False) -> Scope:
     from .engine.scope import Scope
 
     if scope_file is not None:
         return Scope.from_file(scope_file)
-    return Scope.from_target(url)
+    return Scope.resolve(url, exact_host=exact_host)
 
 
 def _scoped(
@@ -295,6 +295,7 @@ async def _run_scan(
     max_candidates: int,
     trusted_base_url: str | None,
     out: Path,
+    exact_host: bool = False,
     fuzz: FuzzConfig | None = None,
 ) -> tuple[list[Finding], ScopedFetcher]:
     from urllib.parse import urlsplit
@@ -305,7 +306,8 @@ async def _run_scan(
     from .engine.scope import ScopeViolation
     from .report import render_summary, write_report
 
-    scope = _load_scope(url, scope_file)
+    scope = _load_scope(url, scope_file, exact_host=exact_host)
+    typer.echo(f"Scope: {scope.describe()}")
     if not scope.allows(url):
         typer.echo(
             f"Refused: target host {urlsplit(url).hostname!r} is out of scope "
@@ -380,6 +382,10 @@ def scan(
         Path | None,
         typer.Option("--scope", help="Scope file (one host per line; *.domain allowed)."),
     ] = None,
+    exact_host: Annotated[
+        bool,
+        typer.Option("--exact-host", help="Lock to exactly this host; do not include subdomains."),
+    ] = False,
     rate: Annotated[
         float, typer.Option("--rate", help="Max requests/second per host.")
     ] = _DEFAULT_RATE,
@@ -437,6 +443,7 @@ def scan(
             max_candidates=max_candidates,
             trusted_base_url=trusted_base,
             out=out,
+            exact_host=exact_host,
             fuzz=_build_fuzz(fuzz, fuzz_params, fuzz_max, fuzz_endpoints),
         )
     )
@@ -484,7 +491,7 @@ def drop_passive_for_ip(keys: Sequence[str], host: str) -> tuple[list[str], bool
 async def _run_hunt(
     target: str,
     *,
-    include_subdomains: bool,
+    exact_host: bool,
     passive_only: bool,
     sources_csv: str | None,
     max_depth: int | None,
@@ -520,7 +527,7 @@ async def _run_hunt(
     if scope_file is not None:
         scope = Scope.from_file(scope_file)
     else:
-        scope = Scope.resolve(target, include_subdomains=include_subdomains)
+        scope = Scope.resolve(target, exact_host=exact_host)
 
     host = target_host(target)
     if not host or not scope.allows_host(host):
@@ -590,16 +597,9 @@ async def _run_hunt(
         def progress(message: str) -> None:
             con.print(f"[dim]·[/dim] {message}")
 
+        progress(f"scope: {scope.describe()}")
         if skipped_passive_for_ip:
             progress("passive sources skipped for IP/loopback target")
-
-        if render and crawl_sources:
-            from .engine.browser_verify import playwright_available
-
-            if not playwright_available():
-                progress(
-                    "render requested but Playwright is unavailable; crawling statically"
-                )
 
         try:
             if stream:
@@ -633,7 +633,10 @@ async def _run_hunt(
             raise typer.Exit(2) from exc
 
         if any(c.render_degraded for c in crawl_sources):
-            progress("headless crawl degraded to static (no browser available)")
+            progress(
+                "headless render unavailable — static crawl only; "
+                "install Playwright for JS sites"
+            )
 
     write_report(list(result.findings), out)
     render_recon(result.recon)
@@ -646,9 +649,16 @@ def hunt(
     target: Annotated[
         str, typer.Argument(help="Domain or subdomain to hunt (e.g. example.com).")
     ],
+    exact_host: Annotated[
+        bool,
+        typer.Option("--exact-host", help="Lock to exactly this host; do not include subdomains."),
+    ] = False,
     include_subdomains: Annotated[
         bool,
-        typer.Option("--include-subdomains", help="Widen an apex scope to *.domain."),
+        typer.Option(
+            "--include-subdomains",
+            help="Deprecated no-op: subdomains are in scope by default (--exact-host opts out).",
+        ),
     ] = False,
     passive_only: Annotated[
         bool, typer.Option("--passive-only", help="Only passive archive sources.")
@@ -741,7 +751,7 @@ def hunt(
     asyncio.run(
         _run_hunt(
             target,
-            include_subdomains=include_subdomains,
+            exact_host=exact_host,
             passive_only=passive_only,
             sources_csv=sources,
             max_depth=max_depth,

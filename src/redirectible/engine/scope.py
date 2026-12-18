@@ -146,20 +146,41 @@ class Scope:
         return cls(exact=frozenset({host}))
 
     @classmethod
-    def resolve(cls, target: str, *, include_subdomains: bool = False) -> Scope:
+    def resolve(
+        cls,
+        target: str,
+        *,
+        exact_host: bool = False,
+        include_subdomains: bool = True,
+    ) -> Scope:
         """Lock scope for a hunt from a bare host (the recon entry point).
 
-        * A bare **apex** (``bbc.com``) locks to that apex alone by default, and
-          expands to the apex plus every subdomain (``*.bbc.com``) only when
-          *include_subdomains* is set -- opt-in to the wider surface.
-        * A **subdomain** (``account.bbc.com``) is always locked to itself, flag
-          or not: pointing at one host never silently widens to its siblings.
-        * An IP or a host with no registrable domain locks to itself.
+        The default is the **subtree** of the host the operator gave: the host
+        itself plus everything under it. Because :meth:`allows_host` matches a
+        wildcard base as ``host == base or host.endswith("." + base)``, a
+        wildcard base equal to the target host yields exactly that subtree:
 
-        Apex-vs-subdomain is decided by the public suffix list (``bbc.co.uk`` is
-        an apex, not a subdomain of ``co.uk``), so lookalikes such as
-        ``evil-bbc.com`` and ``bbc.com.evil.com`` fall outside the scope.
+        * ``bbc.com``          -> ``bbc.com`` + ``*.bbc.com`` (all subdomains)
+        * ``accounts.bbc.com`` -> ``accounts.bbc.com`` + ``*.accounts.bbc.com``
+          (its own subtree -- never its siblings ``www.bbc.com`` or the apex)
+
+        Three cases lock to the exact host instead, never wildcarding:
+
+        * *exact_host* -- the ``--exact-host`` opt-out for a narrow scope.
+        * An **IP literal or loopback** host (an IP subtree is meaningless).
+        * A host with **no registrable domain** (e.g. ``app.internal``), where
+          the public suffix list cannot bound a safe subtree.
+
+        Dot-anchored, PSL-based matching keeps lookalikes out whatever the mode:
+        ``bbc.com.evil.com``, ``evil-bbc.com``, ``notbbc.com`` and ``xbbc.com``
+        are never in a ``bbc.com`` scope. ``bbc.co.uk`` is a registrable apex
+        (not a subdomain of ``co.uk``), so it gets its own subtree.
+
+        *include_subdomains* is accepted for backward compatibility and ignored:
+        the subtree it used to opt into is now the default. Pass *exact_host* to
+        opt out.
         """
+        del include_subdomains  # deprecated no-op: subtree scope is the default
         host = target_host(target)
         if not host:
             raise ValueError(f"cannot derive scope: {target!r} has no host")
@@ -167,11 +188,12 @@ class Scope:
         # not, so other-port candidates of the same host are out of scope.
         port = _explicit_port(target)
         registrable = Origin("https", host).registrable_domain
-        if registrable is not None and host == registrable and include_subdomains:
-            return cls(wildcards=frozenset({registrable}), port=port)
-        # Apex without the flag, subdomain, IP, or no registrable domain: lock
-        # to the exact host.
-        return cls(exact=frozenset({host}), port=port)
+        if exact_host or is_ip_or_loopback(host) or registrable is None:
+            # Narrow opt-out, an IP/loopback, or no registrable domain: lock to
+            # exactly this host -- never widen an IP or an unbounded suffix.
+            return cls(exact=frozenset({host}), port=port)
+        # Default: the host and its entire subtree (host + *.host).
+        return cls(wildcards=frozenset({host}), port=port)
 
     def allows_host(self, host: str) -> bool:
         host = host.lower()
@@ -187,9 +209,16 @@ class Scope:
         return _effective_port(url) == self.port
 
     def describe(self) -> str:
-        parts = sorted(self.exact) + [f"*.{w}" for w in sorted(self.wildcards)]
-        base = ", ".join(parts) if parts else "(empty)"
-        return f"{base} :{self.port}" if self.port is not None else base
+        """A one-line, operator-readable rendering of the effective scope.
+
+        e.g. ``accounts.bbc.com and all subdomains (*.accounts.bbc.com)`` for a
+        subtree, ``bbc.com (this host only)`` for an exact lock, with the port
+        appended when one is pinned.
+        """
+        parts = [f"{e} (this host only)" for e in sorted(self.exact)]
+        parts += [f"{w} and all subdomains (*.{w})" for w in sorted(self.wildcards)]
+        base = "; ".join(parts) if parts else "(empty)"
+        return f"{base} on port {self.port}" if self.port is not None else base
 
     @property
     def subdomains_in_scope(self) -> bool:

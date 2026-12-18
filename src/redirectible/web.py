@@ -153,13 +153,21 @@ def config_from_form(form: Mapping[str, Any]) -> RunConfig:
         workers=_as_int(form.get("workers"), 4),
         max_candidates=200,
         fuzz=fuzz,
+        exact_host=_as_bool(form.get("exact_host")),
     )
 
 
 def _config_payload(config: RunConfig) -> dict[str, Any]:
     """The parsed config, as JSON the client (and the config endpoint) can read."""
+    from .engine.scope import Scope
+
+    # Resolve the effective scope exactly as the runner will, so the header shows
+    # the operator the real reach of the run (subtree vs --exact-host).
+    scope = Scope.resolve(config.target, exact_host=config.exact_host)
     return {
         "target": config.target,
+        "scope": scope.describe(),
+        "exact_host": config.exact_host,
         "sources": list(config.sources),
         "max_urls": config.max_urls,
         "render": config.render,
@@ -175,6 +183,8 @@ def stat_frame(stat: Stat) -> dict[str, Any]:
     """A telemetry Stat as a WebSocket frame."""
     if stat.kind == "source":
         return {"type": "source", "source": stat.source, "urls": stat.source_urls}
+    if stat.kind == "url":
+        return {"type": "url", "url": stat.url, "source": stat.source}
     return {
         "type": "funnel",
         "discovered": stat.discovered,
@@ -413,12 +423,20 @@ _INDEX_HTML = """<!DOCTYPE html>
             max-height: 34vh; overflow: auto; color: #b9c7da; }
   #log { height: 120px; overflow: auto; background: #0b0e13; border: 1px solid #263040;
          border-radius: 6px; padding: 8px; color: #7f8ea3; font-size: 12px; }
+  #urls-wrap { margin-top: 10px; border: 1px solid #263040; border-radius: 6px; }
+  #urls-head { padding: 6px 10px; color: #6b7a90; border-bottom: 1px solid #1a2230;
+               display: flex; justify-content: space-between; align-items: baseline; }
+  #urls { max-height: 26vh; overflow: auto; padding: 4px 0; }
+  .url-row { padding: 2px 10px; white-space: nowrap; overflow: hidden;
+             text-overflow: ellipsis; font-size: 12px; color: #b9c7da; }
+  .url-src { color: #7fd1ff; }
 </style>
 </head>
 <body>
 <header>
   <h1>redirectible</h1>
   <span class="sub">live open-redirect hunt · localhost only</span>
+  <span class="sub" id="scope"></span>
 </header>
 <main>
   <section id="left">
@@ -450,6 +468,9 @@ _INDEX_HTML = """<!DOCTYPE html>
         <label
           title="Injects redirect params not observed on the target; findings labelled injected."
         ><input type="checkbox" id="fuzz" /> Active fuzz (inject redirect params)</label>
+        <label
+          title="Lock to exactly this host; do not include subdomains."
+        ><input type="checkbox" id="exact_host" /> Exact host (no subdomains)</label>
         <label><input type="checkbox" id="authorized" /> I am authorized to test this target</label>
       </div>
       <div class="row">
@@ -463,6 +484,11 @@ _INDEX_HTML = """<!DOCTYPE html>
       discovered 0 &rarr; candidates 0 &rarr; scanning 0</div>
     <div class="panel" id="stats"><span class="k">elapsed</span> 0.0s</div>
     <div id="log"></div>
+    <div id="urls-wrap">
+      <div id="urls-head"><span class="k">discovered URLs</span>
+        <span id="urls-count">0</span></div>
+      <div id="urls"></div>
+    </div>
   </section>
   <section id="right">
     <div id="findings-wrap">
@@ -487,6 +513,8 @@ for (const [key, label] of SOURCES) {
   srcRow.appendChild(l);
 }
 let ws = null, startTime = 0, findings = [], timer = null;
+let urlTotal = 0;
+const URL_CAP = 1000;
 
 function setStatus(text, error) {
   const s = $("status"); s.textContent = text; s.classList.toggle("error", !!error);
@@ -496,6 +524,7 @@ function readForm() {
     target: $("target").value, authorized: $("authorized").checked,
     all: $("all").checked, passive_only: $("passive_only").checked,
     render: $("render").checked, fuzz: $("fuzz").checked,
+    exact_host: $("exact_host").checked,
     max_urls: $("max_urls").value, rate: $("rate").value,
     concurrency: $("concurrency").value, workers: $("workers").value,
   };
@@ -506,7 +535,21 @@ function resetLive() {
   findings = []; $("findings").innerHTML = ""; $("log").textContent = "";
   $("detail").textContent = "Select a finding to see its evidence.";
   $("sources_live").innerHTML = '<span class="k">sources:</span> (waiting)';
+  urlTotal = 0; $("urls").innerHTML = ""; $("urls-count").textContent = "0";
   renderFunnel({discovered: 0, candidates: 0, scanning: 0, synth: 0, unreachable: 0});
+}
+function addUrl(fr) {
+  urlTotal++;
+  const wrap = $("urls");
+  const div = document.createElement("div");
+  div.className = "url-row";
+  div.innerHTML = `<span class="url-src">[${esc(fr.source) || "?"}]</span> ${esc(fr.url)}`;
+  wrap.appendChild(div);
+  while (wrap.children.length > URL_CAP) wrap.removeChild(wrap.firstChild);
+  const shown = wrap.children.length;
+  $("urls-count").textContent =
+    urlTotal > shown ? `showing ${shown} of ${urlTotal}` : String(urlTotal);
+  wrap.scrollTop = wrap.scrollHeight;
 }
 const funnelState = {discovered: 0, candidates: 0, scanning: 0, synth: 0, unreachable: 0};
 function renderFunnel(f) {
@@ -573,7 +616,9 @@ function log(line) {
 function onFrame(fr) {
   if (fr.type === "started") {
     setStatus("Hunting " + fr.config.target + " — " + fr.config.sources.join(", "));
+    $("scope").textContent = fr.config.scope ? "scope: " + fr.config.scope : "";
   }
+  else if (fr.type === "url") { addUrl(fr); }
   else if (fr.type === "source") {
     if (fr.source) sourceCounts[fr.source] = fr.urls;
     renderSources();

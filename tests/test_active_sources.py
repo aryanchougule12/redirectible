@@ -22,6 +22,7 @@ from redirectible.discovery.active import (
     SitemapSource,
     render_links,
 )
+from redirectible.discovery.active._html import extract_links
 from redirectible.discovery.active.jsmine import mine_js
 from redirectible.discovery.active.sitemap import _parse_sitemap
 from redirectible.engine.browser_verify import playwright_available
@@ -52,6 +53,31 @@ class _GraphFetcher:
         self.seen.append(url)
         path = urlsplit(url).path or "/"
         return ProbeResponse(status_code=200, headers={}, text=self.pages.get(path, ""))
+
+
+@dataclass
+class _HostGraphFetcher:
+    """An offline fetcher serving a host-aware ``"host/path" -> HTML`` graph.
+
+    Unlike :class:`_GraphFetcher` it keys on host *and* path, so a crawl can span
+    subdomains (``a.example.com`` -> ``b.example.com``) under a subtree scope.
+    """
+
+    pages: dict[str, str]
+    seen: list[str] = field(default_factory=list)
+
+    async def fetch(
+        self,
+        url: str,
+        headers: Mapping[str, str] | None = None,
+        *,
+        method: str = "GET",
+        body: bytes | None = None,
+    ) -> ProbeResponse:
+        self.seen.append(url)
+        parts = urlsplit(url)
+        key = f"{parts.hostname}{parts.path or '/'}"
+        return ProbeResponse(status_code=200, headers={}, text=self.pages.get(key, ""))
 
 
 @dataclass
@@ -195,6 +221,88 @@ async def test_crawler_dedup_is_loop_safe() -> None:
     assert paths == ["/", "/a", "/b"]
     for page in ("/", "/a", "/b"):
         assert sum(1 for u in fetcher.seen if urlsplit(u).path == page) == 1
+
+
+# --- link extraction (real sites hide links in JS/JSON) --------------------
+
+
+def test_extract_links_finds_every_form_and_skips_non_nav() -> None:
+    html = """
+    <html><body>
+      <a href="/a/anchor">anchor</a>
+      <form action="/a/form"><input></form>
+      <iframe src="/a/iframe"></iframe>
+      <frame src="/a/frame">
+      <div data-href="/a/data-href" data-url="/a/data-url" data-link="/a/data-link"></div>
+      <a href="#frag">frag</a>
+      <a href="mailto:x@trusted.com">mail</a>
+      <a href="javascript:void(0)">js</a>
+      <a href="tel:+1000">tel</a>
+      <script type="application/json">
+        {"api": "https://trusted.com/a/abs-in-json", "next": "/a/root-rel-in-json"}
+      </script>
+    </body></html>
+    """
+    got = set(extract_links(html))
+    # Every URL-bearing form is found: attrs, frame src, data-*, absolute, root-rel.
+    for expected in (
+        "/a/anchor",
+        "/a/form",
+        "/a/iframe",
+        "/a/frame",
+        "/a/data-href",
+        "/a/data-url",
+        "/a/data-link",
+        "https://trusted.com/a/abs-in-json",
+        "/a/root-rel-in-json",
+    ):
+        assert expected in got, f"extract_links missed {expected}"
+    # Non-navigational schemes and in-page anchors are skipped.
+    assert not any(v.startswith(("#", "mailto:", "javascript:", "tel:")) for v in got)
+
+
+async def test_crawler_follows_link_found_only_in_inline_json() -> None:
+    # B's link to C exists only inside an inline <script> JSON blob, not an <a>.
+    pages = {
+        "/": '<a href="/b">b</a>',
+        "/b": '<script>window.__NEXT__={"route":"/c"};</script>',
+        "/c": '<a href="/c">self</a>',
+    }
+    fetcher = _GraphFetcher(pages)
+    source = CrawlSource(fetcher, start_url="https://trusted.com/")
+    got = [u async for u in source.urls(Scope.resolve("trusted.com"))]
+    paths = {urlsplit(u).path for u in got}
+    assert {"/", "/b", "/c"} <= paths  # reached C via the JSON-only link
+
+
+async def test_crawler_follows_in_scope_subdomain_under_subtree_scope() -> None:
+    # Under the default subtree scope, a www page linking a sibling subdomain is
+    # followed: a.example.com -> b.example.com -> b.example.com/deep.
+    pages = {
+        "a.example.com/": '<a href="https://b.example.com/landing">b</a>',
+        "b.example.com/landing": '<a href="/deep">d</a>',
+        "b.example.com/deep": "",
+    }
+    fetcher = _HostGraphFetcher(pages)
+    source = CrawlSource(fetcher, start_url="https://a.example.com/")
+    got = [u async for u in source.urls(Scope.resolve("example.com"))]
+    assert any("b.example.com/landing" in u for u in got)
+    assert any("b.example.com/deep" in u for u in got)
+
+
+async def test_crawler_exact_host_does_not_follow_subdomain() -> None:
+    # --exact-host locks to the one host: the b.example.com link is out of scope,
+    # never enqueued and never fetched.
+    pages = {
+        "a.example.com/": '<a href="https://b.example.com/landing">b</a>',
+        "b.example.com/landing": "x",
+    }
+    fetcher = _HostGraphFetcher(pages)
+    scope = Scope.resolve("a.example.com", exact_host=True)
+    source = CrawlSource(fetcher, start_url="https://a.example.com/")
+    got = [u async for u in source.urls(scope)]
+    assert not any("b.example.com" in u for u in got)
+    assert not any("b.example.com" in u for u in fetcher.seen)
 
 
 # --- headless rendering ----------------------------------------------------

@@ -89,6 +89,9 @@ class RunConfig:
     max_candidates: int
     canary: str = "local"
     queue_size: int = 64
+    #: Lock scope to exactly the target host (the ``--exact-host`` opt-out);
+    #: the default is the host plus its whole subtree.
+    exact_host: bool = False
     out: Path = field(default_factory=lambda: Path("redirectible-report"))
     #: Active-fuzz settings. ``None`` means fuzz off (the default), so a run's
     #: behaviour is unchanged unless the dashboard explicitly enables it.
@@ -189,10 +192,11 @@ async def live_hunt_runner(
     # without it, so record it here so the engine treats the host as authorized.
     record_authorization()
 
-    scope = Scope.resolve(config.target)
+    scope = Scope.resolve(config.target, exact_host=config.exact_host)
     host = target_host(config.target)
     if not host or not scope.allows_host(host):
         raise ValueError(f"target host {host!r} is out of scope ({scope.describe()})")
+    progress(f"scope: {scope.describe()}")
     start = config.target if "://" in config.target else f"https://{config.target}"
     trusted_base = Origin("https", host)
 
@@ -225,7 +229,7 @@ async def live_hunt_runner(
             config=config,
             passive_client=passive_client,
         )
-        return await run_hunt_stream(
+        result = await run_hunt_stream(
             scope=scope,
             sources=sources,
             scanner=scanner,
@@ -240,6 +244,14 @@ async def live_hunt_runner(
             on_stat=on_stat,
             shutdown=shutdown,
         )
+        from .discovery.active import CrawlSource
+
+        if any(isinstance(s, CrawlSource) and s.render_degraded for s in sources):
+            progress(
+                "headless render unavailable — static crawl only; "
+                "install Playwright for JS sites"
+            )
+        return result
 
 
 # --- Textual messages: callbacks run in the pipeline's coroutines and post

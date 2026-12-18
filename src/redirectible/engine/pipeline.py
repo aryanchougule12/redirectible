@@ -78,10 +78,13 @@ class Stat:
       key and ``source_urls`` the in-scope URL count it produced.
     * ``kind="funnel"`` -- the discovery->candidate->scan funnel moved;
       ``discovered`` / ``candidates`` / ``scanning`` are the running totals.
+    * ``kind="url"`` -- one newly discovered in-scope URL (``url``) just passed
+      the scope gate, credited to the ``source`` that first yielded it. Emitted
+      live so a front-end can list the surface as it is found.
 
-    This is read-only telemetry for a live front-end (the TUI). It never changes
-    which URLs are fetched or which findings are produced, so the batch==stream
-    equivalence is untouched whether or not a consumer is attached.
+    This is read-only telemetry for a live front-end (the TUI/dashboard). It
+    never changes which URLs are fetched or which findings are produced, so the
+    batch==stream equivalence is untouched whether or not a consumer is attached.
     """
 
     kind: str
@@ -96,6 +99,8 @@ class Stat:
     #: Candidates a scan worker could not reach (transport failures), counted and
     #: skipped rather than crashed on.
     unreachable: int = 0
+    #: For ``kind="url"``: the discovered in-scope URL. Empty for other kinds.
+    url: str = ""
 
 
 StatFn = Callable[["Stat"], None]
@@ -200,7 +205,9 @@ async def run_hunt_stream(
     findings: list[Finding] = []
     seq = count()
 
-    raw_q: asyncio.Queue[str | _Sentinel] = asyncio.Queue(maxsize=queue_size)
+    # Each raw item carries (url, source_key) so a discovered-URL event can be
+    # credited to the source that first yielded it, after the scope gate + dedup.
+    raw_q: asyncio.Queue[tuple[str, str] | _Sentinel] = asyncio.Queue(maxsize=queue_size)
     cand_q: asyncio.Queue[str | _Sentinel] = asyncio.Queue(maxsize=queue_size)
     scan_q: asyncio.PriorityQueue[_ScanItem] = asyncio.PriorityQueue(maxsize=queue_size)
     findings_q: asyncio.Queue[Finding | _Sentinel] = asyncio.Queue(maxsize=queue_size)
@@ -232,7 +239,7 @@ async def run_hunt_stream(
                 if shutdown.is_set():
                     break
                 produced += 1
-                await raw_q.put(url)
+                await raw_q.put((url, source.key))
         except (SourceError, ProbeError) as exc:
             error = str(exc)
         except Exception as exc:  # noqa: BLE001 - discovery source must not abort the hunt
@@ -258,7 +265,7 @@ async def run_hunt_stream(
             if isinstance(item, _Sentinel):
                 await cand_q.put(_STOP)
                 return
-            url = item
+            url, source_key = item
             # Exact-URL dedup: the same URL from two sources is handled once.
             if not seen.first_time(("url", url)):
                 continue
@@ -270,6 +277,9 @@ async def run_hunt_stream(
                 continue
             counters.discovered += 1
             emit_funnel()
+            # Fire-and-forget live event: one newly discovered in-scope URL, with
+            # the source that found it. Read-only telemetry, like the funnel.
+            emit_stat(Stat(kind="url", url=url, source=source_key))
             await cand_q.put(url)
 
     async def enqueue(cand: Candidate) -> None:

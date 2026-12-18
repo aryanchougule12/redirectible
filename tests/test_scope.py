@@ -63,46 +63,78 @@ def test_from_target_locks_to_target_host() -> None:
     assert not scope.allows("http://evil.test/")
 
 
-def test_resolve_apex_without_flag_is_apex_only() -> None:
+def test_resolve_apex_includes_whole_subtree() -> None:
+    # The default is now the host and its entire subtree: apex + all subdomains.
     scope = Scope.resolve("bbc.com")
-    assert scope.allows("https://bbc.com/x")
-    assert not scope.allows("https://account.bbc.com/x")  # no subdomains by default
-
-
-def test_resolve_apex_with_flag_includes_subdomains() -> None:
-    scope = Scope.resolve("bbc.com", include_subdomains=True)
     assert scope.allows("https://bbc.com/x")  # apex
-    assert scope.allows("https://account.bbc.com/x")  # subdomain
+    assert scope.allows("https://www.bbc.com/x")
+    assert scope.allows("https://accounts.bbc.com/x")
+    assert scope.allows("https://session.bbc.com/x")
     assert scope.allows("https://a.b.bbc.com/x")  # nested
-    assert not scope.allows("https://bbc.com.evil.com/x")
-    assert not scope.allows("https://evil-bbc.com/x")
 
 
-def test_resolve_subdomain_is_always_locked() -> None:
-    # A subdomain target never widens to siblings, flag or not.
+def test_resolve_include_subdomains_flag_is_a_noop() -> None:
+    # The deprecated flag is accepted and changes nothing: subtree either way.
     for flag in (False, True):
-        scope = Scope.resolve("account.bbc.com", include_subdomains=flag)
-        assert scope.allows("https://account.bbc.com/x")
-        assert not scope.allows("https://www.bbc.com/x")
-        assert not scope.allows("https://bbc.com/x")
+        scope = Scope.resolve("bbc.com", include_subdomains=flag)
+        assert scope.allows("https://bbc.com/x")
+        assert scope.allows("https://accounts.bbc.com/x")
+
+
+def test_resolve_subdomain_target_scopes_to_its_own_subtree() -> None:
+    # A subdomain target now admits itself + its subtree, but never siblings or
+    # the apex: accounts.bbc.com -> accounts.bbc.com + *.accounts.bbc.com.
+    scope = Scope.resolve("accounts.bbc.com")
+    assert scope.allows("https://accounts.bbc.com/x")  # itself
+    assert scope.allows("https://a.accounts.bbc.com/x")  # its subtree
+    assert not scope.allows("https://session.bbc.com/x")  # sibling, out
+    assert not scope.allows("https://bbc.com/x")  # apex, out
+
+
+def test_resolve_exact_host_locks_to_single_host() -> None:
+    # The --exact-host opt-out: exactly this host, no subdomains.
+    scope = Scope.resolve("bbc.com", exact_host=True)
+    assert scope.allows("https://bbc.com/x")
+    assert not scope.allows("https://www.bbc.com/x")
+    assert not scope.allows("https://accounts.bbc.com/x")
+
+    sub = Scope.resolve("accounts.bbc.com", exact_host=True)
+    assert sub.allows("https://accounts.bbc.com/x")
+    assert not sub.allows("https://a.accounts.bbc.com/x")
+
+
+def test_resolve_ip_and_loopback_lock_to_themselves() -> None:
+    # Never wildcard an IP or a loopback name.
+    for host in ("127.0.0.1", "10.0.0.5", "localhost"):
+        scope = Scope.resolve(host)
+        assert scope.wildcards == frozenset()
+        assert scope.exact == frozenset({host})
+    # No registrable domain (e.g. a bare internal name) also locks to itself.
+    internal = Scope.resolve("app.internal")
+    assert internal.wildcards == frozenset()
+    assert internal.allows("https://app.internal/x")
+    assert not internal.allows("https://sub.app.internal/x")
 
 
 def test_resolve_accepts_scheme_and_schemeless_and_psl_apex() -> None:
     # Input with or without scheme resolves the same.
     assert Scope.resolve("https://bbc.com/path").allows("https://bbc.com/")
     assert Scope.resolve("bbc.com").allows("https://bbc.com/")
-    # A multi-label public suffix: bbc.co.uk is an apex, not a subdomain.
-    scope = Scope.resolve("bbc.co.uk", include_subdomains=True)
+    # A multi-label public suffix: bbc.co.uk is a registrable apex, so it gets
+    # its own subtree (not treated as a subdomain of co.uk).
+    scope = Scope.resolve("bbc.co.uk")
     assert scope.allows("https://bbc.co.uk/")
     assert scope.allows("https://news.bbc.co.uk/")
     assert not scope.allows("https://bbc.co.uk.evil.com/")
 
 
-def test_resolve_rejects_lookalikes_apex_only() -> None:
+def test_resolve_rejects_lookalikes() -> None:
+    # Dot-anchored, PSL-based matching keeps lookalikes out under subtree scope.
     scope = Scope.resolve("bbc.com")
     assert not scope.allows("https://bbc.com.evil.com/")
     assert not scope.allows("https://evil-bbc.com/")
     assert not scope.allows("https://notbbc.com/")
+    assert not scope.allows("https://xbbc.com/")
 
 
 def test_from_file_parses_and_rejects_empty(tmp_path: Path) -> None:
