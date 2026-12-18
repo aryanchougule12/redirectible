@@ -65,6 +65,34 @@ def test_cli_scope_is_exact_by_default_and_subdomains_are_opt_in() -> None:
     assert expanded.allows("https://api.example.com/")
 
 
+def test_payload_packs_cli_lists_versioned_techniques(runner: CliRunner) -> None:
+    res = runner.invoke(cli.app, ["payload-packs"])
+    assert res.exit_code == 0, res.stdout
+    assert "url-authority v1.0.0 [stable]" in res.stdout
+    assert "whatwg-control-strip v0.1.0 [experimental]" in res.stdout
+    assert "L3_BROWSER" in res.stdout
+    assert "tests/test_mutators.py" in res.stdout
+
+
+def test_payload_packs_cli_json_is_machine_readable(runner: CliRunner) -> None:
+    import json
+
+    res = runner.invoke(cli.app, ["payload-packs", "--json"])
+    assert res.exit_code == 0, res.stdout
+    document = json.loads(res.stdout)
+    assert document["schema_version"] == "1.0.0"
+    assert any(pack["id"] == "canonicalization" for pack in document["packs"])
+    experimental = next(
+        pack for pack in document["packs"] if pack["id"] == "whatwg-control-strip"
+    )
+    assert experimental["status"] == "experimental"
+    assert all(
+        source.startswith("https://")
+        for technique in document["techniques"]
+        for source in technique["source_urls"]
+    )
+
+
 def test_version(runner: CliRunner) -> None:
     from importlib.metadata import version as _v
 
