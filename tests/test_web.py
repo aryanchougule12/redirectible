@@ -362,6 +362,8 @@ async def test_dashboard_javascript_is_served_as_same_origin_asset() -> None:
     assert '"<td><span class=\"status-pill\">"' in resp.text
     assert '"<td colspan=\"8\" class=\"muted\">"' in resp.text
     assert "\x00" not in resp.text
+    assert '"\\u0000"' in resp.text
+    assert '"\\u0001"' in resp.text
     assert "__SOURCE_KEYS__" not in resp.text
 
 
