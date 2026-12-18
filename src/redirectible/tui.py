@@ -153,6 +153,7 @@ def assemble_sources(
                     scoped,
                     max_urls=config.max_urls,
                     max_depth=config.max_depth,
+                    concurrency=config.concurrency,
                     start_url=start,
                     render=config.render,
                 )
@@ -347,6 +348,7 @@ class RedirectibleTUI(App[None]):
                     yield Checkbox(label, id=f"src-{key}")
             with Horizontal():
                 yield Input(value="20000", id="max-urls", classes="field")
+                yield Input(value="10", id="max-depth", classes="field")
                 yield Input(value="5", id="rate", classes="field")
                 yield Input(value="8", id="concurrency", classes="field")
                 yield Input(value="4", id="workers", classes="field")
@@ -419,11 +421,14 @@ class RedirectibleTUI(App[None]):
         if not keys:
             self._set_status("Select at least one source.", error=True)
             return None
+        # A depth of 0 in the form means "no hop ceiling" -> None (unbounded).
+        depth = self._int_field("#max-depth", 10)
+        max_depth = None if depth == 0 else depth
         return RunConfig(
             target=target,
             sources=keys,
             max_urls=self._int_field("#max-urls", 20000),
-            max_depth=None,
+            max_depth=max_depth,
             render=self.query_one("#render", Checkbox).value,
             rate=self._float_field("#rate", 5.0),
             concurrency=self._int_field("#concurrency", 8),

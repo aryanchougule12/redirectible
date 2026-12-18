@@ -22,7 +22,7 @@ Rendered links are resolved and scope-filtered exactly like static ones.
 
 from __future__ import annotations
 
-from collections import deque
+import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from urllib.parse import urljoin
@@ -44,16 +44,21 @@ DEFAULT_MAX_URLS = 20000
 class CrawlSource:
     """Active URL discovery by crawling the target host, scope-locked.
 
-    ``max_depth`` is an optional hop ceiling (``None`` = unbounded, the default:
-    recurse until the frontier empties or ``max_urls`` is hit). ``render`` turns
-    on headless rendering; ``renderer`` is the injected render function (the real
-    Playwright one by default) so tests can drive the headless path offline.
+    ``max_depth`` is an optional hop ceiling (``None`` = unbounded: recurse until
+    the frontier empties or ``max_urls`` is hit). ``concurrency`` is how many
+    page fetches may be in flight at once; it only removes the self-imposed
+    serial stall, never raises the rate -- every fetch still goes through the
+    shared fetcher, so its per-host rate limiter stays the global req/s ceiling.
+    ``render`` turns on headless rendering; ``renderer`` is the injected render
+    function (the real Playwright one by default) so tests can drive the
+    headless path offline.
     """
 
     fetcher: Fetcher
     key: str = "crawl"
     max_urls: int = DEFAULT_MAX_URLS
     max_depth: int | None = None
+    concurrency: int = 8
     start_url: str | None = None
     render: bool = False
     renderer: PageRenderer | None = None
@@ -90,33 +95,76 @@ class CrawlSource:
             return []
         return links
 
+    async def _page_links(self, url: str) -> list[str]:
+        """Fetch *url* and return its raw links; ``[]`` on any fetch error.
+
+        A :class:`ProbeError` on one page skips just that page -- it never kills
+        the crawl, so one bad link cannot stop discovery. Rendered-DOM links are
+        appended when rendering is on and a browser is present.
+        """
+        try:
+            response = await self.fetcher.fetch(url)
+        except ProbeError:
+            return []
+        raw_links = extract_links(response.text)
+        if self.render:
+            raw_links = raw_links + await self._rendered_links(url)
+        return raw_links
+
     async def urls(self, scope: Scope) -> AsyncIterator[str]:
         start = self._start(scope)
         origin = urljoin(start, "/")
         robots = await self._robots(origin)
         seen: set[str] = set()
-        # (url, depth) FIFO frontier. Dedup is by the shared ``seen`` set, so a
-        # cycle (A->B->A) is visited once and can never loop.
-        queue: deque[tuple[str, int]] = deque([(start, 0)])
-        while queue and len(seen) < self.max_urls:
-            url, depth = queue.popleft()
-            if url in seen:
-                continue
-            seen.add(url)
-            # Respect robots: a disallowed URL is neither crawled nor emitted.
-            if robots is not None and not robots.can_fetch(_USER_AGENT, url):
-                continue
-            yield url
-            if self.max_depth is not None and depth >= self.max_depth:
-                continue
-            try:
-                response = await self.fetcher.fetch(url)
-            except ProbeError:
-                continue
-            raw_links = extract_links(response.text)
-            if self.render:
-                raw_links = raw_links + await self._rendered_links(url)
-            for raw in raw_links:
-                target = urljoin(url, raw)
-                if target not in seen and scope.allows(target):
-                    queue.append((target, depth + 1))
+        # Breadth-first by depth level. Within a level, up to ``concurrency``
+        # page fetches run at once; across levels dedup is by the shared ``seen``
+        # set, so a cycle (A->B->A) is visited once and can never loop. Parallel
+        # discovery makes the ORDER of URLs nondeterministic, but the SET is the
+        # same as a serial crawl of the same pages.
+        level: list[tuple[str, int]] = [(start, 0)]
+        while level and len(seen) < self.max_urls:
+            # Admit this level: dedup, honour the global ``max_urls`` cap, and
+            # drop robots-disallowed URLs (counted as seen but never emitted or
+            # fetched -- identical to the old serial crawl). seen is mutated here
+            # on the generator's own frame, before any await, so the cap and the
+            # at-most-once guarantee hold with no race.
+            admitted: list[tuple[str, int]] = []
+            for url, depth in level:
+                if len(seen) >= self.max_urls:
+                    break
+                if url in seen:
+                    continue
+                seen.add(url)
+                if robots is not None and not robots.can_fetch(_USER_AGENT, url):
+                    continue
+                admitted.append((url, depth))
+
+            # Yield every admitted URL (each exactly once) before fetching, so the
+            # scanner can work on them while their pages are fetched for the next
+            # level.
+            for url, _ in admitted:
+                yield url
+
+            # Expand only within the depth ceiling. Fetch in chunks of
+            # ``concurrency`` so no more than that many requests are ever in
+            # flight; the shared fetcher's rate limiter is still the ceiling.
+            fetchable = [
+                url for url, depth in admitted
+                if self.max_depth is None or depth < self.max_depth
+            ]
+            depth_of = dict(admitted)
+            next_level: list[tuple[str, int]] = []
+            queued_next: set[str] = set()
+            for i in range(0, len(fetchable), self.concurrency):
+                chunk = fetchable[i : i + self.concurrency]
+                results = await asyncio.gather(*(self._page_links(u) for u in chunk))
+                for url, raw_links in zip(chunk, results, strict=True):
+                    base_depth = depth_of[url]
+                    for raw in raw_links:
+                        target = urljoin(url, raw)
+                        if target in seen or target in queued_next:
+                            continue
+                        if scope.allows(target):
+                            queued_next.add(target)
+                            next_level.append((target, base_depth + 1))
+            level = next_level
