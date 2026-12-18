@@ -350,6 +350,16 @@ async def test_index_is_served() -> None:
     assert "WebSocket" in resp.text  # the live client is wired into the page
 
 
+async def test_index_renders_all_source_controls_without_javascript() -> None:
+    resp = await _get(create_web_app(runner=_lab_runner), "/")
+    assert resp.status_code == 200
+    for key in ("w", "cc", "urlscan", "otx", "crawl", "sitemap", "js"):
+        assert f'id="src_{key}" name="sources" value="{key}"' in resp.text
+    assert "Passive archives" in resp.text
+    assert "Active discovery" in resp.text
+    assert "Enable JavaScript" in resp.text
+
+
 async def test_websocket_streams_confirmed_findings_live() -> None:
     app = create_web_app(runner=_lab_runner)
     async with _ASGIWebSocket(app) as ws:
@@ -482,6 +492,26 @@ async def test_post_config_maps_checkboxes_to_sources() -> None:
     assert body["sources"] == ["crawl", "js"]
     assert body["max_urls"] == 7
     assert body["rate"] == 2.5
+
+
+async def test_post_config_accepts_explicit_source_array() -> None:
+    app = create_web_app(runner=_lab_runner)
+    resp = await _post(
+        app,
+        "/api/config",
+        {
+            "target": _HOST,
+            "authorized": True,
+            "sources": ["js", "cc", "crawl"],
+            "max_urls": "12",
+            "max_depth": "4",
+        },
+    )
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["sources"] == ["cc", "crawl", "js"]
+    assert body["max_urls"] == 12
+    assert body["max_depth"] == 4
 
 
 async def test_post_config_all_and_passive_only() -> None:
