@@ -158,6 +158,7 @@ def config_from_form(form: Mapping[str, Any]) -> RunConfig:
         workers=_as_int(form.get("workers"), 4),
         max_candidates=200,
         fuzz=fuzz,
+        include_subdomains=_as_bool(form.get("include_subdomains")),
         exact_host=_as_bool(form.get("exact_host")),
     )
 
@@ -167,12 +168,17 @@ def _config_payload(config: RunConfig) -> dict[str, Any]:
     from .engine.scope import Scope
 
     # Resolve the effective scope exactly as the runner will, so the header shows
-    # the operator the real reach of the run (subtree vs --exact-host).
-    scope = Scope.resolve(config.target, exact_host=config.exact_host)
+    # the operator the real reach of the run (exact host unless explicitly widened).
+    scope = Scope.resolve(
+        config.target,
+        exact_host=config.exact_host,
+        include_subdomains=config.include_subdomains,
+    )
     return {
         "target": config.target,
         "scope": scope.describe(),
-        "exact_host": config.exact_host,
+        "exact_host": not scope.subdomains_in_scope,
+        "include_subdomains": scope.subdomains_in_scope,
         "sources": list(config.sources),
         "max_urls": config.max_urls,
         "max_depth": config.max_depth,
@@ -564,8 +570,8 @@ _INDEX_HTML = """<!DOCTYPE html>
           title="Injects redirect params not observed on the target; findings labelled injected."
         ><input type="checkbox" id="fuzz" /> Active fuzz (inject redirect params)</label>
         <label
-          title="Lock to exactly this host; do not include subdomains."
-        ><input type="checkbox" id="exact_host" /> Exact host (no subdomains)</label>
+          title="Explicitly expand the scan scope to this host's subdomains."
+        ><input type="checkbox" id="include_subdomains" /> Include subdomains</label>
         <label><input type="checkbox" id="authorized" /> I am authorized to test this target</label>
       </div>
       <div class="row">
@@ -646,7 +652,7 @@ function readForm() {
     target: $("target").value, authorized: $("authorized").checked,
     all: $("all").checked, passive_only: $("passive_only").checked,
     render: $("render").checked, fuzz: $("fuzz").checked,
-    exact_host: $("exact_host").checked,
+    include_subdomains: $("include_subdomains").checked,
     max_urls: $("max_urls").value, max_depth: $("max_depth").value,
     rate: $("rate").value,
     concurrency: $("concurrency").value, workers: $("workers").value,
