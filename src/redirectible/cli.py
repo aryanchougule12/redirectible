@@ -875,11 +875,19 @@ def hunt(
         list[str] | None,
         typer.Option(
             "--payload-pack",
-            help="Opt in to a versioned payload pack (repeatable); experimental packs are never default.",
+            help=(
+                "Opt in to a versioned payload pack (repeatable); experimental "
+                "packs are never default."
+            ),
         ),
     ] = None,
     max_pack_candidates: Annotated[
-        int, typer.Option("--pack-max", min=1, help="Maximum generated candidates per selected pack.")
+        int,
+        typer.Option(
+            "--pack-max",
+            min=1,
+            help="Maximum generated candidates from selected packs per injection surface.",
+        ),
     ] = 25,
 ) -> None:
     """Discover a host's URLs, filter to redirect candidates, and scan them.
