@@ -44,17 +44,18 @@ async def render_links(
         except ValueError:
             return None
 
-    if request_policy is not None:
-        if not await request_policy(url):
-            return []
-    elif effective_scope is not None and not effective_scope.allows(url):
+    if effective_scope is not None and not effective_scope.allows(url):
+        return []
+    if request_policy is not None and not await request_policy(url):
         return []
 
     async def allowed(candidate: str) -> bool:
+        if effective_scope is not None and not effective_scope.allows(candidate):
+            return False
         if request_policy is not None:
             return await request_policy(candidate)
         if effective_scope is not None:
-            return effective_scope.allows(candidate)
+            return True
         # For a data: document, permit the document itself but no external
         # HTTP(S), file:, or other requests from scripts/subresources.
         return urlsplit(candidate).scheme.lower() == "data"
