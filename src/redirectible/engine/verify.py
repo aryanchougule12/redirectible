@@ -1,9 +1,9 @@
 """The L0-L4 verification ladder: how sure are we this redirect is real?
 
-Each probe is assigned the highest tier it can justify. The rungs are not a
-strict climb -- L4 can be reached (chain + out-of-band proof) even when L3 is
-skipped for lack of a browser -- so each rung is evaluated independently and the
-maximum true rung is the verdict.
+Each probe is assigned the highest tier it can justify. L3 requires a real
+browser navigation. L4 additionally requires the browser to reach the canary and
+the canary service to independently record the probe's exact nonce. The scanner
+never manufactures a canary hit itself.
 
     L0 CANDIDATE  the param demonstrably feeds a redirect sink (the detected
                   target changes with input, vs a benign sentinel).
@@ -33,7 +33,7 @@ from typing import Any
 from urllib.parse import urlencode, urlsplit
 
 from ..detect import extract_targets
-from ..differential.browser import resolve_navigation, resolve_origin
+from ..differential.browser import resolve_origin
 from ..differential.origin import Origin, normalize_host
 from .chain import ChainResult, StopReason, resolve_chain
 from .inject import QUERY, Injection
@@ -189,23 +189,41 @@ async def verify(
     followed = chain.stop_reason == StopReason.OFF_SITE
     reached[Tier.L2_CHAIN] = followed and _reaches_canary(final, canary_host, canary_ip)
 
-    # --- L4: did the canary independently log our nonce? ------------------
+    # --- L3: a real browser navigation (optional, guarded) ----------------
+    l3_outcome = L3Outcome.NOT_ATTEMPTED
+    browser_final_host: str | None = None
+    browser_divergence = False
+    browser_landed_on_canary = False
+    if browser_check is not None:
+        result = await browser_check(payload_url)
+        l3_outcome = result.outcome
+        if result.outcome == L3Outcome.PASSED and result.final_host is not None:
+            browser_final_host = normalize_host(result.final_host)
+            # A real browser's landing host versus the chain's computed final
+            # host: a mismatch is a parser-differential signal.
+            if final is not None and browser_final_host != final.host:
+                browser_divergence = True
+            browser_landed_on_canary = (
+                browser_final_host == normalize_host(canary_host)
+                or (
+                    canary_ip is not None
+                    and browser_final_host == normalize_host(canary_ip)
+                )
+            )
+            reached[Tier.L3_BROWSER] = browser_landed_on_canary
+
+    # --- L4: the browser, not this scanner, must have hit the canary -------
     canary_seen = False
     canary_hit: dict[str, Any] | None = None
     if (
-        canary_fetcher is not None
+        browser_landed_on_canary
+        and canary_fetcher is not None
         and canary_nonce is not None
-        and reached[Tier.L2_CHAIN]
-        and chain.hops
     ):
-        last = chain.hops[-1]
-        assert last.target is not None
-        # Derive the canary request path the same way the browser would, then
-        # stand in for its final navigation, carrying a Referer of the page that
-        # issued the redirect (the lab endpoint). The sink records it.
-        _, path = resolve_navigation(last.target, last.url)
+        # This is a read-only correlation request. Deliberately do not send the
+        # nonce to the catch-all route here: only the browser navigation above
+        # is allowed to create the hit used as L4 evidence.
         base = canary_base.rstrip("/")
-        await canary_fetcher.fetch(f"{base}{path}", {"referer": last.url})
         hits_resp = await canary_fetcher.fetch(
             _build_url(f"{base}/_hits", "nonce", canary_nonce)
         )
@@ -213,31 +231,15 @@ async def verify(
             body = json.loads(hits_resp.text)
         except json.JSONDecodeError:
             body = {}
-        canary_seen = bool(body.get("seen"))
-        hits = body.get("hits") or []
+        hits = [
+            hit for hit in (body.get("hits") or [])
+            if hit.get("nonce") == canary_nonce
+            and hit.get("path") == f"/{canary_nonce}"
+        ]
         if hits:
-            canary_hit = hits[-1]  # this nonce's recorded hit: the OOB proof line
+            canary_hit = hits[-1]
+            canary_seen = True
     reached[Tier.L4_OOB_PROVEN] = canary_seen
-
-    # --- L3: a real browser navigation (optional, guarded) ----------------
-    l3_outcome = L3Outcome.NOT_ATTEMPTED
-    browser_final_host: str | None = None
-    browser_divergence = False
-    if browser_check is not None:
-        result = await browser_check(payload_url)
-        l3_outcome = result.outcome
-        if result.outcome == L3Outcome.PASSED and result.final_host is not None:
-            browser_final_host = normalize_host(result.final_host)
-            # A real browser's landing host versus the chain's computed final
-            # host: a mismatch is a parser-differential signal (the browser
-            # navigated somewhere our static resolution did not predict).
-            if final is not None and browser_final_host != final.host:
-                browser_divergence = True
-            if browser_final_host == normalize_host(canary_host) or (
-                canary_ip is not None
-                and browser_final_host == normalize_host(canary_ip)
-            ):
-                reached[Tier.L3_BROWSER] = True
 
     tier = max((t for t, ok in reached.items() if ok), default=Tier.L0_CANDIDATE)
     if not any(reached.values()):
