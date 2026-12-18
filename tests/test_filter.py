@@ -11,8 +11,8 @@ from redirectible.discovery.filter import (
 from redirectible.discovery.param_wordlist import (
     PARAMETER_GROUPS,
     REDIRECT_PARAMS,
-    parameter_families,
     parameter_family,
+    parameter_families,
 )
 
 
