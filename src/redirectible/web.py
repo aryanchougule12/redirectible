@@ -500,6 +500,14 @@ _INDEX_HTML = """<!DOCTYPE html>
   input[type=text] { width: 100%; }
   .nums input { width: 90px; }
   .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 8px; }
+  .source-groups { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .source-group { min-width: 0; border: 1px solid #1d2938; border-radius: 4px; padding: 7px; }
+  .source-group-title { color: #8d9bb0; font-size: 11px; margin-bottom: 6px; }
+  .source-options { display: flex; flex-wrap: wrap; gap: 6px 10px; }
+  .source-options label { margin: 0; white-space: nowrap; font-size: 12px; }
+  .hint { color: #718198; font-size: 11px; margin-top: 6px; }
+  #client-status { margin-left: auto; }
+  #js-warning { margin: 8px 0; padding: 8px; border: 1px solid #7a2630; color: #ffb2b5; }
   button { font: inherit; border: 0; border-radius: 4px; padding: 7px 14px; cursor: pointer; }
   #start { background: #1f7a4d; color: #fff; }
   #stop { background: #7a2630; color: #fff; }
@@ -609,6 +617,7 @@ _INDEX_HTML = """<!DOCTYPE html>
   <h1>redirectible</h1>
   <span class="sub">live open-redirect hunt · localhost only</span>
   <span class="sub" id="scope"></span>
+  <span class="sub" id="client-status" aria-live="polite">client: waiting for JavaScript</span>
 </header>
 <main>
   <section id="left">
@@ -618,11 +627,21 @@ _INDEX_HTML = """<!DOCTYPE html>
     </fieldset>
     <fieldset>
       <legend>sources</legend>
-      <div class="row" id="sources"></div>
+      <div class="source-groups">
+        <div class="source-group">
+          <div class="source-group-title">Passive archives · no direct target crawl</div>
+          <div class="source-options" id="sources-passive">__PASSIVE_SOURCE_CHECKBOXES__</div>
+        </div>
+        <div class="source-group">
+          <div class="source-group-title">Active discovery · sends requests in scope</div>
+          <div class="source-options" id="sources-active">__ACTIVE_SOURCE_CHECKBOXES__</div>
+        </div>
+      </div>
       <div class="row">
-        <label><input type="checkbox" id="all" /> All</label>
+        <label><input type="checkbox" id="all" /> All sources</label>
         <label><input type="checkbox" id="passive_only" /> Passive only</label>
       </div>
+      <div class="hint">Passive: Wayback, Common Crawl, urlscan, OTX. Active: on-host crawl, sitemap and JavaScript mining.</div>
     </fieldset>
     <fieldset>
       <legend>limits</legend>
@@ -647,11 +666,12 @@ _INDEX_HTML = """<!DOCTYPE html>
         <label><input type="checkbox" id="authorized" /> I am authorized to test this target</label>
       </div>
       <div class="row">
-        <button id="start">Start</button>
-        <button id="stop" disabled>Stop</button>
+        <button type="button" id="start">Start</button>
+        <button type="button" id="stop" disabled>Stop</button>
       </div>
     </fieldset>
-    <div id="status">No run yet.</div>
+    <noscript><div id="js-warning">JavaScript is disabled. Source options are visible, but Start, Stop, graph navigation and live updates require JavaScript. Enable JavaScript and refresh this page.</div></noscript>
+    <div id="status" role="status" aria-live="polite">No run yet.</div>
     <div class="panel" id="sources_live"><span class="k">sources:</span> (waiting)</div>
     <div class="panel" id="funnel"><span class="k">funnel:</span>
       discovered 0 &rarr; candidates 0 &rarr; scanning 0</div>
@@ -760,15 +780,11 @@ _INDEX_HTML = """<!DOCTYPE html>
 </section>
 <script>
 const SOURCES = __SOURCE_KEYS__;
+const PASSIVE_SOURCE_KEYS = new Set(["w", "cc", "urlscan", "otx"]);
 const $ = (id) => document.getElementById(id);
 
-const srcRow = $("sources");
-for (const [key, label] of SOURCES) {
-  const l = document.createElement("label");
-  l.innerHTML = `<input type="checkbox" id="src_${key}" /> ${label}`;
-  srcRow.appendChild(l);
-}
 let ws = null, startTime = 0, findings = [], timer = null;
+let runState = "idle";
 let urlTotal = 0;
 const URL_CAP = 1000;
 const offscope = {};        // host -> {count, sample, promoting}
@@ -818,17 +834,59 @@ function setStatus(text, error) {
   const s = $("status"); s.textContent = text; s.classList.toggle("error", !!error);
 }
 function readForm() {
-  const form = {
-    target: $("target").value, authorized: $("authorized").checked,
-    all: $("all").checked, passive_only: $("passive_only").checked,
-    render: $("render").checked, fuzz: $("fuzz").checked,
+  return {
+    target: $("target").value.trim(),
+    authorized: $("authorized").checked,
+    all: $("all").checked,
+    passive_only: $("passive_only").checked,
+    sources: SOURCES.filter(([key]) => $("src_" + key).checked).map(([key]) => key),
+    render: $("render").checked,
+    fuzz: $("fuzz").checked,
     include_subdomains: $("include_subdomains").checked,
-    max_urls: $("max_urls").value, max_depth: $("max_depth").value,
+    max_urls: $("max_urls").value,
+    max_depth: $("max_depth").value,
     rate: $("rate").value,
-    concurrency: $("concurrency").value, workers: $("workers").value,
+    concurrency: $("concurrency").value,
+    workers: $("workers").value
   };
-  for (const [key] of SOURCES) form["src_" + key] = $("src_" + key).checked;
-  return form;
+}
+function validateStart(form) {
+  if (!form.target) {
+    setStatus("Enter a target host or URL before starting.", true);
+    $("target").focus();
+    return false;
+  }
+  if (!form.authorized) {
+    setStatus("Tick the authorization acknowledgement before starting.", true);
+    $("authorized").focus();
+    return false;
+  }
+  if (!form.all && !form.passive_only && !form.sources.length) {
+    setStatus("Select at least one discovery source, or choose All sources.", true);
+    $("sources-passive").scrollIntoView({block: "center"});
+    return false;
+  }
+  const integerFields = [
+    ["max_urls", 1, "Maximum URLs"],
+    ["max_depth", 0, "Maximum depth"],
+    ["concurrency", 1, "Concurrency"],
+    ["workers", 1, "Workers"]
+  ];
+  for (const [id, minimum, label] of integerFields) {
+    const value = Number($(id).value);
+    if (!Number.isInteger(value) || value < minimum) {
+      setStatus(label + " must be an integer of at least " + minimum + ".", true);
+      $(id).focus();
+      return false;
+    }
+  }
+  const rate = Number(form.rate);
+  if (!Number.isFinite(rate) || rate < 0) {
+    setStatus("Rate must be a number greater than or equal to 0.", true);
+    $("rate").focus();
+    return false;
+  }
+  return true;
 }
 function resetLive() {
   findings = []; $("findings").innerHTML = ""; $("log").textContent = "";
@@ -1665,38 +1723,119 @@ function onFrame(fr) {
   else if (fr.type === "error") { finish(); setStatus("Failed: " + fr.error, true); }
 }
 function finish() {
-  $("start").disabled = false; $("stop").disabled = true;
+  runState = "finished";
+  $("start").disabled = false;
+  $("stop").disabled = true;
   if (timer) { clearInterval(timer); timer = null; }
   renderStats();
 }
-$("start").onclick = () => {
-  if (ws && ws.readyState === WebSocket.OPEN) return;
-  resetLive(); confirmedCount = 0;
+function startHunt() {
+  if (runState === "connecting" || runState === "running" || runState === "stopping") return;
+  const form = readForm();
+  if (!validateStart(form)) return;
+
+  resetLive();
+  confirmedCount = 0;
   const proto = location.protocol === "https:" ? "wss" : "ws";
-  ws = new WebSocket(`${proto}://${location.host}/ws`);
+  runState = "connecting";
+  $("start").disabled = true;
+  $("stop").disabled = true;
+  setStatus("Connecting to the local hunt service…");
+
+  try {
+    ws = new WebSocket(`${proto}://${location.host}/ws`);
+  } catch (error) {
+    setStatus("Could not create the WebSocket: " + String(error), true);
+    finish();
+    return;
+  }
+
   ws.onopen = () => {
+    if (runState !== "connecting" || !ws) return;
+    runState = "running";
     startTime = performance.now();
-    $("start").disabled = true; $("stop").disabled = false;
+    $("stop").disabled = false;
     timer = setInterval(renderStats, 500);
-    ws.send(JSON.stringify(readForm()));
+    try {
+      ws.send(JSON.stringify(form));
+    } catch (error) {
+      setStatus("Could not send the run configuration: " + String(error), true);
+      finish();
+      ws.close();
+    }
   };
-  ws.onmessage = (ev) => onFrame(JSON.parse(ev.data));
-  ws.onclose = () => { finish(); };
-  ws.onerror = () => { setStatus("WebSocket error", true); finish(); };
-};
-$("stop").onclick = () => {
-  if (ws && ws.readyState === WebSocket.OPEN) {
+  ws.onmessage = (event) => {
+    try {
+      onFrame(JSON.parse(event.data));
+    } catch (error) {
+      setStatus("Dashboard message error: " + String(error), true);
+      finish();
+      if (ws && ws.readyState === WebSocket.OPEN) ws.close();
+    }
+  };
+  ws.onerror = () => {
+    if (runState !== "finished") {
+      setStatus("WebSocket connection failed. Confirm redirectible is running, then refresh.", true);
+      finish();
+    }
+  };
+  ws.onclose = () => {
+    if (runState === "connecting") {
+      setStatus("Connection closed before the hunt started.", true);
+    } else if (runState === "running" || runState === "stopping") {
+      setStatus("Connection closed before a finished event was received.", true);
+    }
+    finish();
+  };
+}
+function stopHunt() {
+  if (runState !== "running" || !ws || ws.readyState !== WebSocket.OPEN) {
+    setStatus("There is no active hunt to stop.", true);
+    return;
+  }
+  try {
+    runState = "stopping";
+    $("stop").disabled = true;
     ws.send(JSON.stringify({action: "stop"}));
     setStatus("Stopping — draining in-flight candidates…");
+  } catch (error) {
+    setStatus("Could not send Stop: " + String(error), true);
+    finish();
+    ws.close();
   }
-};
-$("all").onchange = () => { if ($("all").checked) $("passive_only").checked = false; };
-$("passive_only").onchange = () => { if ($("passive_only").checked) $("all").checked = false; };
+}
+function syncSourcePresets() {
+  const selected = SOURCES.filter(([key]) => $("src_" + key).checked).map(([key]) => key);
+  $("all").checked = selected.length === SOURCES.length;
+  $("passive_only").checked =
+    selected.length === PASSIVE_SOURCE_KEYS.size &&
+    selected.every(key => PASSIVE_SOURCE_KEYS.has(key));
+}
+$("start").addEventListener("click", startHunt);
+$("stop").addEventListener("click", stopHunt);
+$("all").addEventListener("change", () => {
+  const checked = $("all").checked;
+  $("passive_only").checked = false;
+  for (const [key] of SOURCES) $("src_" + key).checked = checked;
+  syncSourcePresets();
+});
+$("passive_only").addEventListener("change", () => {
+  const checked = $("passive_only").checked;
+  $("all").checked = false;
+  for (const [key] of SOURCES) {
+    $("src_" + key).checked = checked && PASSIVE_SOURCE_KEYS.has(key);
+  }
+  syncSourcePresets();
+});
+for (const [key] of SOURCES) {
+  $("src_" + key).addEventListener("change", syncSourcePresets);
+}
 initCrawlGraph();
-$("offscope-filter").oninput = () => {
+$("offscope-filter").addEventListener("input", () => {
   offscopeFilter = $("offscope-filter").value.trim().toLowerCase();
   renderOffscope();
-};
+});
+$("client-status").textContent = "client: ready";
 </script>
 </body>
 </html>
@@ -1705,4 +1844,22 @@ $("offscope-filter").oninput = () => {
 _INDEX_HTML = _INDEX_HTML.replace(
     "__SOURCE_KEYS__",
     "[" + ",".join(f'["{k}","{label}"]' for k, label in _SOURCE_LABELS) + "]",
+)
+
+_PASSIVE_SOURCE_KEYS = frozenset({"w", "cc", "urlscan", "otx"})
+
+
+def _source_checkbox_markup(passive: bool) -> str:
+    return "".join(
+        f'<label><input type="checkbox" id="src_{key}" name="sources" value="{key}" /> '
+        f"{label}</label>"
+        for key, label in _SOURCE_LABELS
+        if (key in _PASSIVE_SOURCE_KEYS) is passive
+    )
+
+
+_INDEX_HTML = _INDEX_HTML.replace(
+    "__PASSIVE_SOURCE_CHECKBOXES__", _source_checkbox_markup(True)
+).replace(
+    "__ACTIVE_SOURCE_CHECKBOXES__", _source_checkbox_markup(False)
 )
