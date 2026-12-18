@@ -63,8 +63,8 @@ def extract_inline_urls(text: str) -> list[str]:
     return _clean([match.group(1) for match in _INLINE_URL.finditer(text)])
 
 
-def extract_json_links(text: str) -> list[str]:
-    """Extract URL-shaped string values from a JSON document, recursively."""
+def extract_json_links(text: str, max_links: int = 1000) -> list[str]:
+    """Extract URL-shaped JSON strings, bounded to avoid untrusted fan-out."""
     try:
         document: object = json.loads(text)
     except (json.JSONDecodeError, RecursionError):
@@ -73,25 +73,35 @@ def extract_json_links(text: str) -> list[str]:
     found: list[str] = []
 
     def visit(value: object) -> None:
+        if len(found) >= max_links:
+            return
         if isinstance(value, str):
             if _url_shaped(value):
                 found.append(value)
         elif isinstance(value, dict):
             for child in value.values():
+                if len(found) >= max_links:
+                    break
                 visit(child)
         elif isinstance(value, list):
             for child in value:
+                if len(found) >= max_links:
+                    break
                 visit(child)
 
-    visit(document)
+    try:
+        visit(document)
+    except RecursionError:
+        return _clean(found)
     return _clean(found)
 
 
 class _HTMLReferences(HTMLParser):
     """Collect navigational links and resource references in document order."""
 
-    def __init__(self) -> None:
+    def __init__(self, max_links: int = 5000) -> None:
         super().__init__(convert_charrefs=True)
+        self.max_links = max_links
         self.navigation: list[str] = []
         self.resources: list[str] = []
         self.all: list[str] = []
@@ -100,7 +110,7 @@ class _HTMLReferences(HTMLParser):
         self._inline_chunks: list[str] = []
 
     def _add(self, value: str | None, *, navigation: bool = False, resource: bool = False) -> None:
-        if not value:
+        if not value or len(self.all) >= self.max_links:
             return
         candidate = value.strip()
         if not candidate:
@@ -197,29 +207,29 @@ class _HTMLReferences(HTMLParser):
             self._flush_inline()
 
 
-def _parse(html: str) -> _HTMLReferences:
-    parser = _HTMLReferences()
+def _parse(html: str, max_links: int = 5000) -> _HTMLReferences:
+    parser = _HTMLReferences(max_links=max_links)
     parser.feed(html)
     parser.close()
     parser._flush_inline()
     return parser
 
 
-def extract_navigation_links(html: str) -> list[str]:
+def extract_navigation_links(html: str, max_links: int = 1000) -> list[str]:
     """Return only links appropriate for page navigation / BFS crawling."""
-    return _clean(_parse(html).navigation)
+    return _clean(_parse(html, max_links=max_links).navigation)
 
 
-def extract_resource_links(html: str) -> list[str]:
+def extract_resource_links(html: str, max_links: int = 5000) -> list[str]:
     """Return static resources such as scripts, images, stylesheets and media."""
-    return _clean(_parse(html).resources)
+    return _clean(_parse(html, max_links=max_links).resources)
 
 
-def extract_links(html: str) -> list[str]:
+def extract_links(html: str, max_links: int = 5000) -> list[str]:
     """Return navigation and resource URL references (legacy compatibility API)."""
-    return _clean(_parse(html).all)
+    return _clean(_parse(html, max_links=max_links).all)
 
 
-def extract_script_srcs(html: str) -> list[str]:
+def extract_script_srcs(html: str, max_links: int = 1000) -> list[str]:
     """Return external script src values in document order, de-duplicated."""
-    return _clean(_parse(html).script_srcs)
+    return _clean(_parse(html, max_links=max_links).script_srcs)
