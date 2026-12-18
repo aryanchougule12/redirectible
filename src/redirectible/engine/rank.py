@@ -83,3 +83,33 @@ def generate_ranked(
     )
     candidates = generate(ctx, enabled=enabled, depth=depth, max_candidates=max_candidates)
     return rank(candidates, trusted_base, include_unscored=include_unscored)
+
+
+
+def generate_ranked_from_packs(
+    trusted_base: TrustedBase,
+    canary_host: str,
+    pack_ids: list[str],
+    max_candidates: int = 500,
+    include_unscored: bool = False,
+    depth: int = 2,
+) -> list[RankedPayload]:
+    """Generate and differential-rank values from explicitly selected packs.
+
+    This is a local generation/ranking API only. It performs no network I/O;
+    callers must still use the scanner's scope, authorization, rate and
+    verification gates before any live request.
+    """
+    if trusted_base.host is None:
+        raise ValueError("trusted base must have a host")
+    from ..mutators.packs import generate_from_packs
+
+    ctx = MutationContext(
+        trusted_host=trusted_base.host,
+        canary_host=canary_host,
+        trusted_scheme=trusted_base.scheme,
+    )
+    candidates = generate_from_packs(
+        ctx, pack_ids, depth=depth, max_candidates=max_candidates
+    )
+    return rank(candidates, trusted_base, include_unscored=include_unscored)
