@@ -64,6 +64,9 @@ def test_html_extraction_preserves_navigation_and_resource_provenance() -> None:
             "anchor",
         )
     ]
+    from redirectible.discovery.filter import qualifying_params
+
+    assert [name for name, _priority in qualifying_params(navigation[0][0])] == ["ptrt"]
     assert ("https://cdn.example.com/logo.png", "image_src") in resources
     assert ("https://static.example.com/app.js", "script_src") in resources
 
@@ -125,9 +128,10 @@ async def test_reference_is_recorded_even_when_robots_blocks_the_child() -> None
     assert resource_reference.crawl_status == "resource_not_crawled"
 
 
-async def test_max_depth_is_reported_and_depth_limit_page_is_not_expanded() -> None:
+async def test_max_depth_fetches_boundary_page_and_marks_children_terminal() -> None:
     root = "https://www.example.com/"
     depth_one = "https://www.example.com/one"
+    depth_two = "https://www.example.com/two"
     fetcher = _GraphFetcher(
         pages={
             "www.example.com/": '<a href="/one">one</a>',
@@ -146,14 +150,17 @@ async def test_max_depth_is_reported_and_depth_limit_page_is_not_expanded() -> N
     yielded = [url async for url in source.urls(Scope.resolve(root))]
 
     assert yielded == [root, depth_one]
-    assert "https://www.example.com/one" not in fetcher.requests
+    assert depth_one in fetcher.requests
+    assert depth_two not in fetcher.requests
     stop = next(
         event
         for event in events
-        if event.kind == "crawl" and event.url == depth_one and event.crawl_status == "depth_limit"
+        if event.kind == "reference"
+        and event.url == depth_two
+        and event.crawl_status == "depth_limit"
     )
-    assert stop.depth == 1
-    assert stop.reason == "max_depth_reached_without_expansion"
+    assert stop.depth == 2
+    assert stop.reason == "max_depth_reached"
 
 
 async def test_reference_visibility_is_not_cut_off_by_crawl_url_budget() -> None:
