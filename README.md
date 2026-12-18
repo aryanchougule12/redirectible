@@ -176,6 +176,32 @@ lookup. This does not make the overall scanner's false-positive rate
 "structurally zero"; that rate still has to be measured on a representative,
 independently labelled corpus.
 
+## Versioned payload packs
+
+Payload generation is composed from named mutators. The versioned pack catalogue
+links each technique to a short rationale, public research sources, expected
+verification rung, browser requirement, and a regression test. Inspect it with:
+
+```bash
+redirectible payload-packs
+redirectible payload-packs --json
+```
+
+The pack API (`generate_from_packs` / `generate_ranked_from_packs`) performs
+local generation and differential ranking only; it does not send requests.
+Selecting a pack is separate from running a scan. Every eventual live request
+must still pass the scanner's authorization acknowledgement, scope gate, shared
+rate limiter, and verification ladder.
+
+The existing scanner default remains unchanged. The stable packs document the
+current mutator families; the WHATWG ASCII tab/LF/CR control-stripping pack is
+marked **experimental** and is not enabled by default. That technique relies on
+browser URL preprocessing, but an application server, proxy, or request parser
+may normalize or reject those characters before they reach a redirect sink.
+Promote it only after an authorized lab reproduces the complete request-to-
+navigation behavior. A generated differential candidate is not proof of a
+vulnerability.
+
 ## Install
 
 ```bash
