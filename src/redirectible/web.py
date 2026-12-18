@@ -701,7 +701,7 @@ _INDEX_HTML = """<!DOCTYPE html>
     </div>
     <div id="graph-stage">
       <canvas id="crawl-graph"
-        aria-label="Interactive crawl graph. Drag to pan, scroll to zoom, click a node to inspect it."></canvas>
+        aria-label="Crawl graph: drag to pan, scroll to zoom, click to inspect."></canvas>
       <div id="graph-map-wrap">
         <div id="graph-map-label">OVERVIEW · click to navigate</div>
         <canvas id="graph-map"></canvas>
