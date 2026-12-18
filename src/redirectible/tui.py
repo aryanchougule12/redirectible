@@ -89,8 +89,9 @@ class RunConfig:
     max_candidates: int
     canary: str = "local"
     queue_size: int = 64
-    #: Lock scope to exactly the target host (the ``--exact-host`` opt-out);
-    #: the default is the host plus its whole subtree.
+    #: Explicitly include the target host's subdomains. Exact-host is default.
+    include_subdomains: bool = False
+    #: Legacy narrow-scope override; retained for existing RunConfig callers.
     exact_host: bool = False
     out: Path = field(default_factory=lambda: Path("redirectible-report"))
     #: Active-fuzz settings. ``None`` means fuzz off (the default), so a run's
@@ -203,7 +204,11 @@ async def live_hunt_runner(
     # without it, so record it here so the engine treats the host as authorized.
     record_authorization()
 
-    resolved = Scope.resolve(config.target, exact_host=config.exact_host)
+    resolved = Scope.resolve(
+        config.target,
+        exact_host=config.exact_host,
+        include_subdomains=config.include_subdomains,
+    )
     host = target_host(config.target)
     if not host or not resolved.allows_host(host):
         raise ValueError(f"target host {host!r} is out of scope ({resolved.describe()})")
