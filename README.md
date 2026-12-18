@@ -258,12 +258,15 @@ consolidated report.
 
 ### Active crawler behaviour
 
-The `crawl` source uses breadth-first search (BFS): it admits one depth level,
-yields each page once, fetches that level in bounded concurrent batches, and
-builds the next level from the extracted navigation links. URL identity drops
+The `crawl` source uses a continuous, bounded breadth-first frontier. It
+keeps up to `--concurrency` candidates in flight and schedules newly discovered
+pages as soon as a parent finishes, rather than waiting for every page at a
+depth to finish. URLs are emitted after scope and robots checks, before page
+expansion, so streaming consumers can start work promptly. URL identity drops
 fragments and normalizes scheme/host casing and default ports; meaningful query
 strings are preserved. The URL budget is reserved when a URL is queued, which
-also bounds the next frontier.
+also bounds the frontier. Concurrent requests to one origin share one cached
+robots lookup.
 
 - HTML is parsed with Python's `HTMLParser`. Navigation links and form actions
   are crawled; static assets (images, stylesheets, media and script files) do not
@@ -279,6 +282,10 @@ also bounds the next frontier.
 - When `--render` is enabled, Playwright applies the same scope check to every
   browser-context request, including redirects and subresources. If Chromium is
   unavailable, rendering degrades to static HTML discovery.
+- Sitemap indexes and external JavaScript files are fetched concurrently with
+  bounded workers. `--concurrency` sets the per-source worker ceiling, while
+  the shared `--rate` limiter still governs the aggregate requests per host.
+  The sitemap source honors `--max-urls`.
 - The defaults are `--max-depth 10`, `--max-urls 20000`,
   `--max-page-bytes 2000000`, and `--max-links-per-page 1000`. Oversized
   response bodies are skipped for parsing, and link extraction is capped per
@@ -402,8 +409,10 @@ redirectible hunt example.com --targets-file urls.txt --authorized
   it does not claim a base rate.
 - **Passive hunt sources aren't exercised live in CI** — they need network the
   sandbox lacks, so they're fixture-tested (see the hunt-mode note above).
-- The JS miner and the crawler's link extraction are **regex over HTML/JS**,
-  not a real DOM; a script that builds URLs dynamically can hide them.
+- The crawler parses static HTML with Python's `HTMLParser`; it does not execute
+  every site's JavaScript. The separate JS miner uses heuristic regexes over
+  downloaded script text, so dynamically constructed or heavily obfuscated
+  runtime URLs can still be missed.
 - In `--stream`, `--max-candidates` is a **best-effort cap** reached as
   candidates arrive (highest-priority first, via the priority queue), not the
   global top-N the batch hunt selects after sorting; when the cap doesn't
