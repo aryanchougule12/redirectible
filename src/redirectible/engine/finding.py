@@ -3,9 +3,10 @@
 A finding is only emitted when a probe reached at least L1 (a surface resolves
 to the canary) or produced a dangerous-scheme reflection. L2+ findings are
 "confirmed"; L0/L1 are surfaced at lower confidence. Severity reflects impact,
-not just confidence: a bare off-site redirect is Medium, an auth/SSO parameter
-raises it to High because it can create credential-exposure risk, and a confirmed
-dangerous-scheme reflection is High/Critical (client-side code execution).
+not just confidence. A bare off-site redirect is Medium; an auth/SSO parameter
+is High because it can create credential-exposure risk. A dangerous-scheme
+reflection remains a candidate until a browser confirms execution; only
+browser-confirmed script execution is High/Critical.
 """
 
 from __future__ import annotations
@@ -79,6 +80,10 @@ class Finding(BaseModel):
     canary_hit: dict[str, Any] | None = None
     final_host: str | None = None
     dangerous: bool = False
+    #: A dangerous-scheme value was reflected into a client-side script sink.
+    script_execution_candidate: bool = False
+    #: True only when a per-probe DOM marker was observed executing in a browser.
+    script_execution_confirmed: bool = False
     severity: Severity
     #: Concrete consequence of this finding (see :mod:`.impact`). Optional so
     #: findings.json written before this field still validate.
@@ -98,8 +103,9 @@ class Finding(BaseModel):
 def classify_severity(param: str | None, *, dangerous: bool, scheme: str | None) -> Severity:
     """Impact of a confirmed redirect at *param*.
 
-    Dangerous-scheme success is client-side code exec: ``javascript:`` is
-    Critical, other dangerous schemes (``data:``, ``vbscript:``) High. Otherwise
+    A dangerous scheme is treated as code execution only when the caller has
+    independently confirmed script execution in a browser. ``javascript:`` is
+    Critical and other dangerous schemes High. Otherwise
     an auth/SSO parameter is High (potential credential exposure), a plain redirect Medium.
     """
     if dangerous:

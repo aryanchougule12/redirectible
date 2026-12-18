@@ -11,8 +11,9 @@ never manufactures a canary hit itself.
                   browser-truth, to the canary origin.
     L2 CHAIN      following all browser-automatic hops, the final origin is the
                   canary origin.
-    L3 BROWSER    a headless browser navigated the probe URL and landed on the
-                  canary origin. Guarded: unavailable browser => skipped.
+    L3 BROWSER    a headless browser either landed on the canary origin or
+                  observed the probe's unique DOM marker execute in a JS sink.
+                  Guarded: unavailable browser => skipped.
     L4 OOB-PROVEN a browser reached the canary and its service independently
                   logged this probe's exact nonce path.
 
@@ -66,10 +67,13 @@ class BrowserResult:
     outcome: L3Outcome
     final_host: str | None = None
     detail: str = ""
+    #: True only when the supplied per-probe DOM marker was observed after navigation.
+    script_executed: bool = False
 
 
-#: A browser check: navigate the URL, report where it ended up. Injected by the
-#: scanner so the optional Playwright dependency stays out of the core engine.
+#: A browser check: navigate the URL, report where it ended up, and verify a
+#: supplied local DOM marker when the candidate is a JavaScript-scheme sink.
+#: Injected by the scanner so Playwright stays out of the core engine.
 BrowserCheck = Callable[[ProbeRequest], Awaitable[BrowserResult]]
 
 
@@ -89,6 +93,7 @@ class Verification:
     browser_final_host: str | None = None
     browser_divergence: bool = False
     dangerous: bool = False
+    script_executed: bool = False
     notes: str = ""
 
     @property
@@ -137,6 +142,7 @@ async def verify(
     canary_base: str = "http://canary",
     canary_ip: str | None = None,
     browser_check: BrowserCheck | None = None,
+    script_marker: str | None = None,
     max_hops: int = 10,
     headers: dict[str, str] | None = None,
     injection: Injection = QUERY,
@@ -194,6 +200,7 @@ async def verify(
     browser_final_host: str | None = None
     browser_divergence = False
     browser_landed_on_canary = False
+    script_executed = False
     if browser_check is not None:
         browser_headers = _merge_headers(headers, payload_req.headers) or {}
         # HTTPX may add authentication/session headers from its cookie jar or
@@ -219,23 +226,31 @@ async def verify(
             method=payload_req.method,
             headers=browser_headers,
             body=payload_req.body,
+            script_marker=script_marker,
         )
         result = await browser_check(browser_request)
         l3_outcome = result.outcome
-        if result.outcome == L3Outcome.PASSED and result.final_host is not None:
-            browser_final_host = normalize_host(result.final_host)
-            # A real browser's landing host versus the chain's computed final
-            # host: a mismatch is a parser-differential signal.
-            if final is not None and browser_final_host != final.host:
-                browser_divergence = True
-            browser_landed_on_canary = (
-                browser_final_host == normalize_host(canary_host)
-                or (
-                    canary_ip is not None
-                    and browser_final_host == normalize_host(canary_ip)
+        if result.outcome == L3Outcome.PASSED:
+            script_executed = script_marker is not None and result.script_executed
+            if result.final_host is not None:
+                browser_final_host = normalize_host(result.final_host)
+                # A real browser's landing host versus the chain's computed final
+                # host: a mismatch is a parser-differential signal. Dangerous
+                # schemes such as javascript: have no host to compare.
+                if (
+                    final is not None
+                    and final.host is not None
+                    and browser_final_host != final.host
+                ):
+                    browser_divergence = True
+                browser_landed_on_canary = (
+                    browser_final_host == normalize_host(canary_host)
+                    or (
+                        canary_ip is not None
+                        and browser_final_host == normalize_host(canary_ip)
+                    )
                 )
-            )
-            reached[Tier.L3_BROWSER] = browser_landed_on_canary
+            reached[Tier.L3_BROWSER] = browser_landed_on_canary or script_executed
 
     # --- L4: the browser, not this scanner, must have hit the canary -------
     canary_seen = False
@@ -284,5 +299,6 @@ async def verify(
         browser_final_host=browser_final_host,
         browser_divergence=browser_divergence,
         dangerous=dangerous,
+        script_executed=script_executed,
         notes=chain.stop_reason.value,
     )

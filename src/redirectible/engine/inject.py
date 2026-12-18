@@ -42,6 +42,8 @@ class ProbeRequest:
     method: str = "GET"
     headers: dict[str, str] = field(default_factory=dict)
     body: bytes | None = None
+    #: Optional per-probe DOM marker used only to confirm client-side script execution.
+    script_marker: str | None = None
 
 
 def _host_of_value(value: str) -> str | None:

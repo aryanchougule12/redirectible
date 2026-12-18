@@ -74,6 +74,7 @@ async def browser_check(
     except ImportError:
         return BrowserResult(L3Outcome.SKIPPED, detail="playwright not installed")
 
+    script_executed = False
     try:
         async with async_playwright() as pw:
             try:
@@ -134,10 +135,32 @@ async def browser_check(
                     timeout=timeout_ms,
                 )
                 final_url = page.url
+                if request.script_marker is not None:
+                    try:
+                        script_executed = bool(
+                            await page.evaluate(
+                                "marker => document.documentElement?.getAttribute("
+                                "'data-redirectible-executed') === marker",
+                                request.script_marker,
+                            )
+                        )
+                    except Exception:  # noqa: BLE001 - missing DOM proof is a negative result
+                        script_executed = False
             finally:
                 await browser.close()
     except Exception as exc:  # noqa: BLE001 - navigation failed after launch
         return BrowserResult(L3Outcome.FAILED, detail=str(exc))
 
     host = urlsplit(final_url).hostname
-    return BrowserResult(L3Outcome.PASSED, final_host=host, detail=final_url)
+    if request.script_marker is not None and not script_executed:
+        return BrowserResult(
+            L3Outcome.FAILED,
+            final_host=host,
+            detail="script execution marker was not observed in the final DOM",
+        )
+    return BrowserResult(
+        L3Outcome.PASSED,
+        final_host=host,
+        detail=final_url,
+        script_executed=script_executed,
+    )

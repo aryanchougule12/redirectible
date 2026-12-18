@@ -4,8 +4,8 @@ Every vulnerable lab endpoint must produce a finding at its expected confidence
 tier; every safe endpoint must stay silent (the Step 3 zero-false-positive
 guarantee, now enforced through the whole engine); the canary must independently
 observe an L4 probe's nonce; the controls must suppress the catch-all and a
-deliberately misfiring detector; and the dangerous-scheme sink must escalate to
-a client-side XSS finding. L3 (Playwright) is exercised but degrades to SKIPPED
+deliberately misfiring detector; and a dangerous-scheme sink must stay a candidate
+until a browser confirms a per-probe DOM execution marker. L3 (Playwright) degrades to SKIPPED
 when Chromium is unavailable, which is the documented fallback.
 """
 
@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 
 from redirectible.canary.sink import create_sink_app, mint_nonce
+from redirectible.detect.surfaces import ProbeResponse, extract_targets
 from redirectible.differential.browser import resolve_navigation
 from redirectible.differential.origin import Origin
 from redirectible.engine.browser_verify import browser_check
@@ -62,8 +63,8 @@ EXPECTED_TIER: dict[str, Tier] = {
     "/vuln/hostname_endswith": Tier.L2_CHAIN,
     # JS sink: a browser is needed to follow it, so only the entry surface fires.
     "/vuln/sink_js": Tier.L1_HEADER,
-    # Dangerous scheme: client-side code exec, not an off-site navigation.
-    "/vuln/sink_dangerous": Tier.L0_CANDIDATE,
+    # JS sink: browser-truth candidate only; script execution needs marker proof.
+    "/vuln/sink_dangerous": Tier.L1_HEADER,
     # Without a real browser, nonce-bearing payloads are confirmed by the
     # static redirect chain (L2); canary observation is tested separately.
     "/vuln/path_redirect": Tier.L2_CHAIN,
@@ -142,6 +143,49 @@ def _simulated_browser_check(canary: Fetcher) -> BrowserCheck:
     return check
 
 
+def _simulated_script_browser_check(
+    canary: Fetcher,
+) -> tuple[BrowserCheck, list[str]]:
+    """Test-only browser stub that requires the reflected marker statement."""
+    normal_browser = _simulated_browser_check(canary)
+    observed_markers: list[str] = []
+
+    async def check(request: ProbeRequest) -> BrowserResult:
+        marker = request.script_marker
+        if marker is None:
+            return await normal_browser(request)
+        observed_markers.append(marker)
+        response = await _lab_fetcher().fetch(
+            request.url,
+            request.headers or None,
+            method=request.method,
+            body=request.body,
+        )
+        attribute_codes = ",".join(
+            str(ord(character)) for character in "data-redirectible-executed"
+        )
+        marker_codes = ",".join(str(ord(character)) for character in marker)
+        marker_statement = (
+            "document.documentElement.setAttribute("
+            f"String.fromCharCode({attribute_codes}),"
+            f"String.fromCharCode({marker_codes}))"
+        )
+        if "location.href" in response.text and marker_statement in response.text:
+            return BrowserResult(
+                L3Outcome.PASSED,
+                final_host=LAB_AUTHORITY,
+                detail="test browser observed the unique reflected execution marker",
+                script_executed=True,
+            )
+        return BrowserResult(
+            L3Outcome.FAILED,
+            final_host=LAB_AUTHORITY,
+            detail="execution marker was not present in the JS navigation sink",
+        )
+
+    return check, observed_markers
+
+
 def _endpoint(path: str) -> LabEndpoint:
     return next(e for e in MANIFEST if e.path == path)
 
@@ -165,6 +209,52 @@ def test_browser_required_pack_candidates_are_marked_for_l3() -> None:
     ]
     assert research_candidates
     assert all(candidate.requires_browser for candidate in research_candidates)
+
+
+def test_browser_navigation_pack_uses_execution_marker_candidate() -> None:
+    candidates = _candidates_for(
+        QUERY,
+        TRUSTED_BASE,
+        CANARY_HOST,
+        payload_packs=("browser-navigation",),
+    )
+    javascript_candidates = [
+        candidate for candidate in candidates if candidate.script_marker is not None
+    ]
+    assert javascript_candidates
+    assert all(candidate.requires_browser for candidate in javascript_candidates)
+    assert all(candidate.payload.startswith("javascript:") for candidate in javascript_candidates)
+
+
+def test_non_script_browser_pack_does_not_gate_baseline_marker_candidate() -> None:
+    candidates = _candidates_for(
+        QUERY,
+        TRUSTED_BASE,
+        CANARY_HOST,
+        payload_packs=("canonicalization",),
+    )
+    marker_candidates = [
+        candidate for candidate in candidates if candidate.script_marker is not None
+    ]
+    assert marker_candidates
+    assert all(not candidate.requires_browser for candidate in marker_candidates)
+
+
+def test_script_marker_payload_is_fully_extracted_from_js_sink() -> None:
+    candidate = next(
+        item
+        for item in _candidates_for(QUERY, TRUSTED_BASE, CANARY_HOST)
+        if item.script_marker is not None
+    )
+    response = ProbeResponse(
+        status_code=200,
+        headers={},
+        text=f'<script>location.href = "{candidate.payload}"</script>',
+    )
+    targets = extract_targets(response)
+    assert targets
+    assert targets[0].target == candidate.payload
+    assert "'" not in candidate.payload and '"' not in candidate.payload
 
 
 # --- every vulnerable endpoint fires at its expected tier -------------------
@@ -395,15 +485,44 @@ async def test_sink_authed_only_confirms_with_session() -> None:
     assert with_session[0].confidence_tier == Tier.L2_CHAIN
 
 
-async def test_sink_dangerous_escalates_to_xss() -> None:
+async def test_sink_dangerous_is_only_a_candidate_without_browser_proof() -> None:
     e = _endpoint("/vuln/sink_dangerous")
     findings = await _scanner().scan_param(_entry(e), e.param, TRUSTED_BASE)
     assert findings
-    f = findings[0]
-    assert f.dangerous is True
-    assert f.severity >= Severity.HIGH
-    assert f.severity is Severity.CRITICAL  # javascript: is code execution
-    assert f.surface == "js_sink"
+    finding = findings[0]
+    assert finding.confidence_tier == Tier.L1_HEADER
+    assert finding.surface == "js_sink"
+    # The best no-browser result is a separate, L1 JavaScript-navigation
+    # redirect candidate; the lower-ranked javascript: marker is not promoted.
+    assert finding.dangerous is False
+    assert finding.script_execution_candidate is False
+    assert finding.script_execution_confirmed is False
+    assert finding.severity is Severity.MEDIUM
+    assert finding.impact is not None
+    assert finding.impact.category.value == "offsite_phishing"
+    assert finding.impact.proven is False
+
+
+async def test_sink_dangerous_requires_a_fresh_browser_execution_marker() -> None:
+    e = _endpoint("/vuln/sink_dangerous")
+    canary = _canary_fetcher()
+    browser, observed_markers = _simulated_script_browser_check(canary)
+    findings = await _scanner(canary=canary, browser=browser).scan_param(
+        _entry(e), e.param, TRUSTED_BASE
+    )
+    assert findings
+    finding = findings[0]
+    assert finding.confidence_tier == Tier.L3_BROWSER
+    assert finding.dangerous is True
+    assert finding.script_execution_candidate is True
+    assert finding.script_execution_confirmed is True
+    assert finding.severity is Severity.CRITICAL
+    assert finding.impact is not None
+    assert finding.impact.category.value == "client_side_exec"
+    assert finding.impact.proven is True
+    assert finding.reproduced is True
+    assert len(observed_markers) >= 2
+    assert len(set(observed_markers)) == len(observed_markers)
 
 
 async def test_oauth_authorize_proves_code_theft() -> None:
@@ -481,5 +600,6 @@ async def test_scan_sorts_by_severity_then_confidence() -> None:
     assert all(isinstance(f, Finding) for f in findings)
     keys = [(int(f.severity), int(f.confidence_tier)) for f in findings]
     assert keys == sorted(keys, reverse=True)
-    # The dangerous-scheme XSS sorts to the top (Critical).
-    assert findings[0].severity is Severity.CRITICAL
+    # Without a browser, a dangerous-scheme reflection cannot become Critical
+    # merely because a static JS-sink pattern matched.
+    assert all(f.severity is not Severity.CRITICAL for f in findings)

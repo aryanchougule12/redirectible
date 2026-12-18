@@ -8,6 +8,7 @@ from typing import Any
 
 from redirectible.engine.browser_verify import browser_check
 from redirectible.engine.inject import ProbeRequest
+from redirectible.engine.verify import L3Outcome
 
 
 async def test_browser_check_skips_sensitive_headers() -> None:
@@ -25,6 +26,7 @@ async def test_browser_check_skips_sensitive_headers() -> None:
 
 async def test_browser_check_replays_method_headers_and_body(monkeypatch: Any) -> None:
     captured: list[dict[str, Any]] = []
+    marker_present = True
 
     class FakeRoute:
         def __init__(self, url: str, headers: dict[str, str]) -> None:
@@ -39,6 +41,9 @@ async def test_browser_check_replays_method_headers_and_body(monkeypatch: Any) -
 
         async def route(self, _pattern: str, handler: Any) -> None:
             self.handler = handler
+
+        async def evaluate(self, _expression: str, marker: str) -> bool:
+            return marker_present and marker == "browser-proof-marker"
 
         async def goto(self, url: str, **_kwargs: Any) -> None:
             await self.handler(
@@ -88,10 +93,12 @@ async def test_browser_check_replays_method_headers_and_body(monkeypatch: Any) -
         method="POST",
         headers={"content-type": "application/json", "x-tenant-context": "tenant-marker"},
         body=b'{"next":"https://canary.example/nonce"}',
+        script_marker="browser-proof-marker",
     )
     result = await browser_check(request)
 
     assert result.final_host == "canary.example"
+    assert result.script_executed is True
     assert captured[0]["method"] == "POST"
     assert captured[0]["post_data"] == request.body
     assert captured[0]["headers"]["x-tenant-context"] == "tenant-marker"
@@ -101,3 +108,9 @@ async def test_browser_check_replays_method_headers_and_body(monkeypatch: Any) -
     assert "content-length" not in captured[0]["headers"]
     assert "x-tenant-context" not in captured[1]["headers"]
     assert "content-type" not in captured[1]["headers"]
+
+    marker_present = False
+    unconfirmed = await browser_check(request)
+    assert unconfirmed.outcome is L3Outcome.FAILED
+    assert unconfirmed.script_executed is False
+    assert "marker was not observed" in unconfirmed.detail
