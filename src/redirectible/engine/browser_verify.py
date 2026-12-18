@@ -54,7 +54,10 @@ async def browser_check(
     if _has_sensitive_headers(request.headers):
         return BrowserResult(
             L3Outcome.SKIPPED,
-            detail="browser replay skipped: auth/session headers are not forwarded across redirects",
+            detail=(
+                "browser replay skipped: auth/session headers are not forwarded "
+                "across redirects"
+            ),
         )
     try:
         from playwright.async_api import async_playwright
