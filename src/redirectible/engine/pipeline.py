@@ -273,6 +273,8 @@ async def run_hunt_stream(
         counters.offscope += 1
         emit_stat(Stat(kind="offscope", url=url, source="crawl"))
 
+    classified_references: set[str] = set()
+
     def on_crawl_event(event: CrawlEvent) -> None:
         emit_stat(
             Stat(
@@ -290,6 +292,27 @@ async def run_hunt_stream(
                 reference_type=event.reference_type,
             )
         )
+        # Candidate-shape classification is local URL parsing only. It is
+        # intentionally recorded for blocked/off-scope/resource references too;
+        # it does not enqueue or authorize any scan request.
+        if event.kind == "reference" and event.url not in classified_references:
+            classified_references.add(event.url)
+            matches = qualifying_params(event.url)
+            names = [name for name, _priority in matches]
+            emit_stat(
+                Stat(
+                    kind="classification",
+                    source="crawl",
+                    url=event.url,
+                    candidate_status="reference_qualified" if matches else "not_candidate",
+                    reason=(
+                        "redirect_like_parameters:" + ",".join(names)
+                        if names
+                        else "no_redirect_like_query_parameter"
+                    ),
+                    param=",".join(names),
+                )
+            )
 
     def attach_crawl_telemetry(src: UrlSource) -> None:
         if isinstance(src, CrawlSource):
