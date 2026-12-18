@@ -4,12 +4,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-from redirectible.discovery.active.crawler import CrawlEvent, CrawlSource
+from redirectible.detect import ProbeResponse
 from redirectible.discovery.active._html import (
     extract_navigation_references,
     extract_resource_references,
 )
-from redirectible.detect import ProbeResponse
+from redirectible.discovery.active.crawler import CrawlEvent, CrawlSource
 from redirectible.engine.scope import Scope
 
 
