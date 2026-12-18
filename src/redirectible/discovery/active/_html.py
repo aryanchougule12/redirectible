@@ -58,9 +58,11 @@ def _css_urls(value: str) -> list[str]:
     return [match.group(1).strip() for match in _CSS_URL.finditer(value)]
 
 
-def extract_inline_urls(text: str) -> list[str]:
-    """Extract URL-shaped quoted string literals from inline JS or JSON text."""
-    return _clean([match.group(1) for match in _INLINE_URL.finditer(text)])
+def extract_inline_urls(text: str, max_urls: int = 1000) -> list[str]:
+    """Extract a bounded set of URL-shaped quoted literals from inline JS/JSON."""
+    return _clean(
+        [match.group(1) for match in _INLINE_URL.finditer(text)]
+    )[:max_urls]
 
 
 def extract_json_links(text: str, max_links: int = 1000) -> list[str]:
@@ -110,7 +112,13 @@ class _HTMLReferences(HTMLParser):
         self._inline_chunks: list[str] = []
 
     def _add(self, value: str | None, *, navigation: bool = False, resource: bool = False) -> None:
-        if not value or len(self.all) >= self.max_links:
+        if not value:
+            return
+        if navigation and len(self.navigation) >= self.max_links:
+            return
+        if resource and len(self.resources) >= self.max_links:
+            return
+        if len(self.all) >= self.max_links * 2:
             return
         candidate = value.strip()
         if not candidate:
@@ -126,7 +134,7 @@ class _HTMLReferences(HTMLParser):
             return
         body = "".join(self._inline_chunks)
         if self._inline_kind == "script":
-            for value in extract_inline_urls(body):
+            for value in extract_inline_urls(body, max_urls=self.max_links):
                 self._add(value, navigation=True)
         elif self._inline_kind == "style":
             for value in _css_urls(body):
@@ -226,7 +234,7 @@ def extract_resource_links(html: str, max_links: int = 5000) -> list[str]:
 
 
 def extract_links(html: str, max_links: int = 5000) -> list[str]:
-    """Return navigation and resource URL references (legacy compatibility API)."""
+    """Return navigation and resource URL references (bounded per category)."""
     return _clean(_parse(html, max_links=max_links).all)
 
 
