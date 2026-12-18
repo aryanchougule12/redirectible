@@ -184,9 +184,9 @@ class CrawlSource:
         elif not content_type:
             sample = body.lstrip()[:64].lower()
             if sample.startswith("<"):
-                raw_links = extract_navigation_links(body)
+                raw_links = extract_navigation_links(body, max_links=self.max_links_per_page)
             elif sample.startswith(("{", "[")):
-                raw_links = extract_json_links(body)
+                raw_links = extract_json_links(body, max_links=self.max_links_per_page)
             else:
                 raw_links = []
         else:
