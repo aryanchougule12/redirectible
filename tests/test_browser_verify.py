@@ -21,6 +21,7 @@ async def test_browser_check_replays_method_headers_and_body(monkeypatch: Any) -
 
     class FakePage:
         url = "https://canary.example/nonce"
+        handler: Any
 
         async def route(self, _pattern: str, handler: Any) -> None:
             self.handler = handler
@@ -49,7 +50,7 @@ async def test_browser_check_replays_method_headers_and_body(monkeypatch: Any) -
     package = ModuleType("playwright")
     package.__path__ = []  # type: ignore[attr-defined]
     api = ModuleType("playwright.async_api")
-    api.async_playwright = FakePlaywrightManager
+    api.async_playwright = FakePlaywrightManager  # type: ignore[attr-defined]
     package.async_api = api  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "playwright", package)
     monkeypatch.setitem(sys.modules, "playwright.async_api", api)
