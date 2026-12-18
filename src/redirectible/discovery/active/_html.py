@@ -192,16 +192,16 @@ class _HTMLReferences(HTMLParser):
                 self._add(value, resource=True)
 
         # Inline event handlers often contain a literal JavaScript navigation.
-        for name, value in attrs:
-            if name.lower().startswith("on") and value:
-                for literal in extract_inline_urls(value, max_urls=self.max_links):
+        for attr_name, attr_value in attrs:
+            if attr_name.lower().startswith("on") and attr_value:
+                for literal in extract_inline_urls(attr_value, max_urls=self.max_links):
                     self._add(literal, navigation=True)
 
         # Common application-specific navigation hints.
         for name in ("data-href", "data-url", "data-link", "data-redirect", "data-target"):
-            value = values.get(name)
-            if value and _url_shaped(value):
-                self._add(value, navigation=True)
+            attribute_value = values.get(name)
+            if attribute_value and _url_shaped(attribute_value):
+                self._add(attribute_value, navigation=True)
 
         if tag == "meta" and (values.get("http-equiv") or "").strip().lower() == "refresh":
             match = _META_REFRESH_URL.search(values.get("content") or "")
