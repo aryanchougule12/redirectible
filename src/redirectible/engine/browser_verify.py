@@ -21,14 +21,41 @@ def playwright_available() -> bool:
     return True
 
 
+_SENSITIVE_HEADER_MARKERS = (
+    "authorization",
+    "cookie",
+    "token",
+    "secret",
+    "session",
+    "api-key",
+    "apikey",
+    "credential",
+)
+
+
+def _has_sensitive_headers(headers: dict[str, str]) -> bool:
+    return any(
+        marker in name.lower()
+        for name in headers
+        for marker in _SENSITIVE_HEADER_MARKERS
+    )
+
+
 async def browser_check(
     request: ProbeRequest, *, timeout_ms: int = 8000
 ) -> BrowserResult:
-    """Navigate with the exact initial request method, headers, and body.
+    """Replay the probe method/body and safe headers in a real browser.
 
-    A one-shot route handler rewrites only the initial navigation request.
-    Subsequent redirects remain browser-controlled and follow browser rules.
+    Playwright carries route header overrides across redirects. To prevent
+    credentials from leaking to the off-site destination, probes containing
+    authentication/session headers are explicitly skipped at L3 rather than
+    replaying those headers across origins.
     """
+    if _has_sensitive_headers(request.headers):
+        return BrowserResult(
+            L3Outcome.SKIPPED,
+            detail="browser replay skipped: auth/session headers are not forwarded across redirects",
+        )
     try:
         from playwright.async_api import async_playwright
     except ImportError:
