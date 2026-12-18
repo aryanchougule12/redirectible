@@ -41,9 +41,9 @@ def severity_rationale(finding: Finding) -> str:
         )
     if finding.param is not None and finding.param.strip().lower() in AUTH_PARAMS:
         return (
-            f"The `{finding.param}` parameter drives an SSO/return redirect, so an "
-            "attacker-controlled destination can capture an OAuth code, SAML "
-            "assertion, or session token (token theft), not just relocate the user."
+            f"The `{finding.param}` parameter is commonly used in an SSO/return flow. "
+            "An attacker-controlled destination may expose authorization response "
+            "data, but actual credential delivery must be established separately."
         )
     return (
         "User input controls the redirect destination, sending victims to an "
@@ -76,7 +76,10 @@ def _probe_url(finding: Finding) -> str:
 
 def _repro_steps(finding: Finding) -> str:
     url = _probe_url(finding)
-    lines = [f"1. Send the request in `request.http` (`GET {url}`)."]
+    lines = [
+        f"1. Send the request in `request.http` "
+        f"(`{finding.request_method.upper()} {url}`)."
+    ]
     surface = finding.surface or "redirect"
     if surface in {"js_sink", "meta_refresh"}:
         lines.append(
