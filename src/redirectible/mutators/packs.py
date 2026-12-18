@@ -317,7 +317,7 @@ def validate_payload_catalogue() -> None:
                     f"payload technique {technique.id} references missing test file {test_parts[0]}"
                 )
             test_source = test_path.read_text(encoding="utf-8")
-            function_pattern = rf"(?m)^\\s*(?:async\\s+)?def\\s+{re.escape(test_parts[1])}\\s*\\("
+            function_pattern = rf"(?m)^\s*(?:async\s+)?def\s+{re.escape(test_parts[1])}\s*\("
             if re.search(function_pattern, test_source) is None:
                 raise ValueError(
                     f"payload technique {technique.id} references missing test {technique.regression_test}"

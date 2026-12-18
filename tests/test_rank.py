@@ -115,7 +115,7 @@ def test_generate_ranked_from_packs_includes_relative_control_differentials() ->
         depth=1, include_unscored=True,
     )
     payloads = _payloads(ranked)
-    assert any("\\t" in payload or "\\n" in payload for payload in payloads)
+    assert any("\t" in payload or "\n" in payload for payload in payloads)
     assert all(item.result.browser_origin is not None for item in ranked)
     assert all(item.result.crosses_site for item in ranked)
 
