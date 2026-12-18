@@ -15,9 +15,6 @@ from redirectible.discovery.param_wordlist import (
 )
 
 
-
-
-
 def test_parameter_catalogue_is_case_insensitive_and_deduplicated() -> None:
     lowered = [name.casefold() for name in REDIRECT_PARAMS]
     assert len(lowered) == len(set(lowered))
