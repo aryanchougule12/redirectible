@@ -60,7 +60,7 @@ def test_html_extraction_preserves_navigation_and_resource_provenance() -> None:
     assert navigation == [
         (
             "https://session.example.com/session?action=register"
-            "&amp;ptrt=https%3A%2F%2Fwww.example.com%2F",
+            "&ptrt=https%3A%2F%2Fwww.example.com%2F",
             "anchor",
         )
     ]
