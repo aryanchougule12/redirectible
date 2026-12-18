@@ -282,7 +282,9 @@ def validate_payload_catalogue() -> None:
             or len(pack.technique_ids) != len(set(pack.technique_ids))
             or not set(pack.technique_ids) <= known_techniques
         ):
-            raise ValueError(f"payload pack {pack.id} has missing or duplicate technique references")
+            raise ValueError(
+                f"payload pack {pack.id} has missing or duplicate technique references"
+            )
         for technique_id in pack.technique_ids:
             memberships[technique_id] += 1
             if pack.status == "stable" and techniques_by_id[technique_id].status != "stable":
@@ -308,8 +310,14 @@ def validate_payload_catalogue() -> None:
         ):
             raise ValueError(f"payload technique {technique.id} has invalid provenance URLs")
         test_parts = technique.regression_test.split("::")
-        if len(test_parts) != 2 or not test_parts[0].startswith("tests/") or not test_parts[1]:
-            raise ValueError(f"payload technique {technique.id} has invalid regression test reference")
+        if (
+            len(test_parts) != 2
+            or not test_parts[0].startswith("tests/")
+            or not test_parts[1]
+        ):
+            raise ValueError(
+                f"payload technique {technique.id} has invalid regression test reference"
+            )
         if check_regression_paths:
             test_path = repository_root / test_parts[0]
             if not test_path.is_file():
@@ -320,7 +328,8 @@ def validate_payload_catalogue() -> None:
             function_pattern = rf"(?m)^\s*(?:async\s+)?def\s+{re.escape(test_parts[1])}\s*\("
             if re.search(function_pattern, test_source) is None:
                 raise ValueError(
-                    f"payload technique {technique.id} references missing test {technique.regression_test}"
+                    f"payload technique {technique.id} references missing test "
+                    f"{technique.regression_test}"
                 )
 
 
