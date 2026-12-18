@@ -151,7 +151,6 @@ def test_research_sources_cli_json_is_machine_readable(runner: CliRunner) -> Non
     )
 
 
-
 def test_version(runner: CliRunner) -> None:
     from importlib.metadata import version as _v
 
