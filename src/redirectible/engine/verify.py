@@ -71,8 +71,9 @@ class BrowserResult:
     script_executed: bool = False
 
 
-#: A browser check: navigate the URL, report where it ended up. Injected by the
-#: scanner so the optional Playwright dependency stays out of the core engine.
+#: A browser check: navigate the URL, report where it ended up, and verify a
+#: supplied local DOM marker when the candidate is a JavaScript-scheme sink.
+#: Injected by the scanner so Playwright stays out of the core engine.
 BrowserCheck = Callable[[ProbeRequest], Awaitable[BrowserResult]]
 
 

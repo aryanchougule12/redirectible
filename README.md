@@ -43,8 +43,8 @@ by definition, the ones most likely to bypass a real check.
    decode-once, …) evaluated against a browser-truth resolver. Disagreement is
    the signal; payloads are generated compositionally and ranked by it.
 2. **Verification ladder (L0–L4)** — candidates move from sink detection to
-   static redirect-chain resolution, optional real-browser navigation, and
-   independent canary observation when a reachable canary is configured.
+   static redirect-chain resolution, optional real-browser navigation (including
+   per-probe DOM-marker proof for JavaScript sinks), and independent canary observation.
 3. **Ground-truth lab** — a self-authored vulnerable app (25 bypassable
    endpoints across distinct validator idioms, sink mechanisms, injection
    surfaces, payload families, an OAuth authorize flow and a browser-engine
@@ -165,8 +165,15 @@ Confidence is a tier, not a guess. A finding is only "confirmed" at **L2+**.
 | L0 | `CANDIDATE` | The parameter's value reaches a redirect sink. |
 | L1 | `HEADER` | A response surface resolves (browser-truth) to the attacker origin. |
 | L2 | `CHAIN` | Following the redirect chain actually lands off-site on the attacker origin. |
-| L3 | `BROWSER` | A real headless browser navigated to the attacker origin. |
+| L3 | `BROWSER` | A real browser reached the canary or observed the probe's unique DOM marker execute in a JS sink. |
 | L4 | `OOB_PROVEN` | **An independent canary logged this probe's one-time nonce.** |
+
+For dangerous-scheme values reflected into a JavaScript navigation sink, a static
+string match is only a candidate. With `--browser`, Redirectible substitutes a
+unique marker payload that changes only a local DOM attribute; Playwright reads
+that attribute after navigation. A fresh marker is used for double-confirmation.
+Without a successful marker observation, the finding is not labelled XSS or
+Critical. This check uses no alert dialog or outbound marker beacon.
 
 **L4 is independent evidence for one specific probe.** Each L4-capable
 payload carries a unique nonce. Redirectible does not send that nonce to the

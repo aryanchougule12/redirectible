@@ -521,7 +521,7 @@ class Scanner:
             canary_hit=best_v.canary_hit,
             final_host=best_v.final_host,
             dangerous=xss,
-            script_execution_confirmed=best_v.script_executed,
+            script_execution_confirmed=xss,
             severity=severity,
             reproduced=reproduced,
             stop_reason=best_v.notes,
