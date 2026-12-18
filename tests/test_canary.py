@@ -39,7 +39,6 @@ def test_nonce_payloads_include_non_default_canary_port() -> None:
     )
     assert len(payloads) == 10
     assert "canary\u3002example:8099" in payloads[6]
-    assert "canary\u3002example:8099" in payloads[6]
     assert "/\\canary.example:8099/" in payloads[7]
     assert ":8099/" in payloads[8]
     assert ":8099/" in payloads[9]
