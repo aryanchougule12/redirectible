@@ -923,6 +923,7 @@ function ensureGraphNode(url, depth, parentUrl) {
     if (graphNodes.size >= GRAPH_NODE_CAP) return null;
     node = {
       url: url, depth: Number.isInteger(depth) ? depth : -1, parentUrl: parentUrl || "",
+      parentUrls: parentUrl ? [parentUrl] : [],
       source: "", scopeStatus: "", crawlStatus: "referenced", crawlReason: "",
       httpStatus: null, contentType: "", linksFound: 0, candidateStatus: "pending",
       scanStatus: "not_queued", param: "", sequence: graphSequence++,
@@ -934,17 +935,46 @@ function ensureGraphNode(url, depth, parentUrl) {
     node.depth = depth;
     layoutGraphNode(node, depth);
   }
-  if (parentUrl) node.parentUrl = node.parentUrl || parentUrl;
+  if (parentUrl) {
+    node.parentUrl = node.parentUrl || parentUrl;
+    if (!node.parentUrls.includes(parentUrl)) node.parentUrls.push(parentUrl);
+  }
   scheduleGraphDraw();
   return node;
+}
+function removeGraphSpatialNode(node) {
+  if (!node.bucketKey) return;
+  const bucket = graphSpatialBuckets.get(node.bucketKey) || [];
+  const filtered = bucket.filter(item => item !== node);
+  if (filtered.length) graphSpatialBuckets.set(node.bucketKey, filtered);
+  else graphSpatialBuckets.delete(node.bucketKey);
+  node.bucketKey = "";
+}
+function addGraphSpatialNode(node) {
+  node.bucketKey = Math.floor(node.x / 280) + "|" + Math.floor(node.y / 100);
+  const bucket = graphSpatialBuckets.get(node.bucketKey) || [];
+  bucket.push(node);
+  graphSpatialBuckets.set(node.bucketKey, bucket);
+}
+function repackGraphGroup(group) {
+  group.count = group.nodes.length;
+  group.nodes.forEach((member, index) => {
+    removeGraphSpatialNode(member);
+    member.y = group.y + 34 + index * 22;
+    addGraphSpatialNode(member);
+  });
 }
 function layoutGraphNode(node, depth) {
   const d = Number.isInteger(depth) ? depth : -1;
   const key = graphGroupKey(node.url, d);
   if (node.groupKey === key) return;
-  if (node.bucketKey) {
-    const previous = graphSpatialBuckets.get(node.bucketKey) || [];
-    graphSpatialBuckets.set(node.bucketKey, previous.filter(item => item !== node));
+  if (node.groupKey) {
+    const previousGroup = graphGroups.get(node.groupKey);
+    if (previousGroup) {
+      previousGroup.nodes = previousGroup.nodes.filter(item => item !== node);
+      repackGraphGroup(previousGroup);
+    }
+    removeGraphSpatialNode(node);
   }
   const group = graphGroups.get(key) || {
     key: key, depth: d, index: graphGroups.size, count: 0, nodes: [],
@@ -953,13 +983,10 @@ function layoutGraphNode(node, depth) {
   if (!graphGroups.has(key)) graphGroups.set(key, group);
   node.groupKey = key;
   node.x = group.x;
-  node.y = group.y + 34 + group.count * 22;
-  group.count++;
+  node.y = group.y + 34 + group.nodes.length * 22;
   group.nodes.push(node);
-  node.bucketKey = Math.floor(node.x / 280) + "|" + Math.floor(node.y / 100);
-  const bucket = graphSpatialBuckets.get(node.bucketKey) || [];
-  bucket.push(node);
-  graphSpatialBuckets.set(node.bucketKey, bucket);
+  group.count = group.nodes.length;
+  addGraphSpatialNode(node);
 }
 function addGraphEdge(parentUrl, childUrl) {
   if (!parentUrl || !childUrl || graphEdges.length >= GRAPH_EDGE_CAP) return;
@@ -1063,6 +1090,23 @@ function graphStageSize() {
   const stage = $("graph-stage");
   return {width: stage.clientWidth || 800, height: stage.clientHeight || 500};
 }
+function visibleGraphNodes(left, top, right, bottom) {
+  const result = [];
+  const minBucketX = Math.floor(left / 280) - 1;
+  const maxBucketX = Math.floor(right / 280) + 1;
+  const minBucketY = Math.floor(top / 100) - 1;
+  const maxBucketY = Math.floor(bottom / 100) + 1;
+  for (let bx = minBucketX; bx <= maxBucketX; bx++) {
+    for (let by = minBucketY; by <= maxBucketY; by++) {
+      const bucket = graphSpatialBuckets.get(bx + "|" + by) || [];
+      for (const node of bucket) {
+        if (node.x >= left - 40 && node.x <= right + 40 &&
+            node.y >= top - 40 && node.y <= bottom + 40) result.push(node);
+      }
+    }
+  }
+  return result;
+}
 function scheduleGraphDraw() {
   if (graphDrawFrame) return;
   graphDrawFrame = requestAnimationFrame(() => {
@@ -1144,8 +1188,7 @@ function drawCrawlGraph() {
       ctx.lineWidth = Math.max(0.7, 1 / camera.scale);
       ctx.stroke();
     }
-    for (const node of graphNodes.values()) {
-      if (node.x < left - 30 || node.x > right + 30 || node.y < top - 25 || node.y > bottom + 25) continue;
+    for (const node of visibleGraphNodes(left, top, right, bottom)) {
       const selected = graphSelected === node.url;
       const hovered = graphHovered === node.url;
       ctx.beginPath();
@@ -1289,7 +1332,7 @@ function updateSelectedDetails() {
   const lines = [
     "URL: " + node.url,
     "Depth: " + (node.depth >= 0 ? node.depth : "unknown"),
-    "Parent: " + (node.parentUrl || "seed / not recorded"),
+    "Parents: " + (node.parentUrls.length ? node.parentUrls.join(" | ") : "seed / not recorded"),
     "Observed parent links: " + parents + " · Child links: " + children,
     "Scope: " + (node.scopeStatus || "unknown"),
     "Crawl: " + (node.crawlStatus || "unknown"),
