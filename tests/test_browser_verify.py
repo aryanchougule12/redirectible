@@ -25,6 +25,7 @@ async def test_browser_check_skips_sensitive_headers() -> None:
 
 async def test_browser_check_replays_method_headers_and_body(monkeypatch: Any) -> None:
     captured: list[dict[str, Any]] = []
+    marker_present = True
 
     class FakeRoute:
         def __init__(self, url: str, headers: dict[str, str]) -> None:
@@ -41,7 +42,7 @@ async def test_browser_check_replays_method_headers_and_body(monkeypatch: Any) -
             self.handler = handler
 
         async def evaluate(self, _expression: str, marker: str) -> bool:
-            return marker == "browser-proof-marker"
+            return marker_present and marker == "browser-proof-marker"
 
         async def goto(self, url: str, **_kwargs: Any) -> None:
             await self.handler(
@@ -106,3 +107,9 @@ async def test_browser_check_replays_method_headers_and_body(monkeypatch: Any) -
     assert "content-length" not in captured[0]["headers"]
     assert "x-tenant-context" not in captured[1]["headers"]
     assert "content-type" not in captured[1]["headers"]
+
+    marker_present = False
+    unconfirmed = await browser_check(request)
+    assert unconfirmed.outcome is L3Outcome.FAILED
+    assert unconfirmed.script_executed is False
+    assert "marker was not observed" in unconfirmed.detail

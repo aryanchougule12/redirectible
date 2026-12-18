@@ -296,9 +296,8 @@ def _surface_of(v: Verification) -> str | None:
     return None
 
 
-#: Surfaces where a dangerous-scheme value is actually executed client-side. A
-#: ``javascript:`` in a ``Location``/``Refresh``/``meta`` redirect is inert (the
-#: browser will not navigate to it), so only a script sink escalates to XSS.
+#: Client-side script-navigation sinks. A dangerous-scheme reflection here is
+#: only a candidate; the browser must confirm the unique DOM marker before XSS.
 _CLIENT_SIDE_SURFACES = {"js_sink"}
 
 

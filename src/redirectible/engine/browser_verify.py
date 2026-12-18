@@ -152,6 +152,12 @@ async def browser_check(
         return BrowserResult(L3Outcome.FAILED, detail=str(exc))
 
     host = urlsplit(final_url).hostname
+    if request.script_marker is not None and not script_executed:
+        return BrowserResult(
+            L3Outcome.FAILED,
+            final_host=host,
+            detail="script execution marker was not observed in the final DOM",
+        )
     return BrowserResult(
         L3Outcome.PASSED,
         final_host=host,

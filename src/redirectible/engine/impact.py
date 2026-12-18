@@ -123,7 +123,7 @@ def classify_impact(finding: Finding) -> Impact:
     """Derive the concrete impact of *finding*, honest about what was proven."""
     oauth_flow = detect_oauth_flow(finding.target)
 
-    # 1. Dangerous scheme reaching a client-side sink: code execution.
+    # 1. Browser-confirmed dangerous-scheme execution in a client-side sink.
     if finding.dangerous:
         return Impact(
             category=ImpactClass.CLIENT_SIDE_EXEC,
