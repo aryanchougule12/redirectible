@@ -1,29 +1,19 @@
-"""The L3 rung: drive a real headless browser and see where it lands.
+"""The L3 rung: replay the original probe in a real headless browser.
 
-This is the strongest evidence short of L4: an actual browser engine parses the
-URL and navigates, so no resolver assumption of ours is in the loop. It is
-optional. Playwright + Chromium are an extra (``pip install
-redirectible[browser]`` then ``playwright install chromium``); when either is
-missing the check returns :data:`L3Outcome.SKIPPED` -- never ``FAILED`` -- so a
-sandbox without a browser degrades gracefully instead of producing false
-negatives.
-
-The runner navigates the probe URL with redirects followed, waits for the
-network to settle, and reports the final page's origin host. The caller (the
-ladder) compares it to the canary host.
+The first navigation request is rewritten to preserve the probe's HTTP method,
+headers, and body. Chromium then handles redirects itself.
 """
 
 from __future__ import annotations
 
 from urllib.parse import urlsplit
 
+from .inject import ProbeRequest
 from .verify import BrowserResult, L3Outcome
 
 
 def playwright_available() -> bool:
-    """True if the Playwright package imports. Whether a Chromium binary can
-    actually launch is decided at navigation time (``browser_check`` returns
-    SKIPPED if it cannot), since the package can be present with no browser."""
+    """True if the Playwright package imports."""
     try:
         import playwright.async_api  # noqa: F401
     except ImportError:
@@ -31,11 +21,13 @@ def playwright_available() -> bool:
     return True
 
 
-async def browser_check(url: str, *, timeout_ms: int = 8000) -> BrowserResult:
-    """Navigate *url* in headless Chromium; report the final origin host.
+async def browser_check(
+    request: ProbeRequest, *, timeout_ms: int = 8000
+) -> BrowserResult:
+    """Navigate with the exact initial request method, headers, and body.
 
-    Any failure to even launch the browser is reported as SKIPPED (the browser
-    is unavailable), not FAILED (which would wrongly deny a real finding).
+    A one-shot route handler rewrites only the initial navigation request.
+    Subsequent redirects remain browser-controlled and follow browser rules.
     """
     try:
         from playwright.async_api import async_playwright
@@ -46,15 +38,41 @@ async def browser_check(url: str, *, timeout_ms: int = 8000) -> BrowserResult:
         async with async_playwright() as pw:
             try:
                 browser = await pw.chromium.launch(headless=True)
-            except Exception as exc:  # noqa: BLE001 - no browser binary, etc.
+            except Exception as exc:  # noqa: BLE001 - browser binary unavailable
                 return BrowserResult(L3Outcome.SKIPPED, detail=f"chromium unavailable: {exc}")
             try:
                 page = await browser.new_page()
-                await page.goto(url, wait_until="networkidle", timeout=timeout_ms)
+                first_request = True
+
+                async def replay_initial_request(route: object) -> None:
+                    nonlocal first_request
+                    if first_request:
+                        first_request = False
+                        merged_headers = {
+                            key.lower(): value
+                            for key, value in route.request.headers.items()  # type: ignore[attr-defined]
+                        }
+                        merged_headers.update(
+                            {key.lower(): value for key, value in request.headers.items()}
+                        )
+                        await route.continue_(  # type: ignore[attr-defined]
+                            method=request.method,
+                            headers=merged_headers,
+                            post_data=request.body,
+                        )
+                        return
+                    await route.continue_()  # type: ignore[attr-defined]
+
+                await page.route("**/*", replay_initial_request)
+                await page.goto(
+                    request.url,
+                    wait_until="domcontentloaded",
+                    timeout=timeout_ms,
+                )
                 final_url = page.url
             finally:
                 await browser.close()
-    except Exception as exc:  # noqa: BLE001 - navigation blew up after launch
+    except Exception as exc:  # noqa: BLE001 - navigation failed after launch
         return BrowserResult(L3Outcome.FAILED, detail=str(exc))
 
     host = urlsplit(final_url).hostname
