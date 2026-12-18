@@ -105,8 +105,14 @@ def _response_http(finding: Finding) -> str:
 def _repro_sh(finding: Finding) -> str:
     url = finding.chain[0].url if finding.chain else finding.target
     args = ["curl", "-sS", "-i", "--request", finding.request_method.upper()]
+    redacted_headers = [
+        name
+        for name, value in finding.request_headers.items()
+        if value == "[REDACTED]"
+    ]
     for name, value in finding.request_headers.items():
-        args.extend(["--header", f"{name}: {value}"])
+        if value != "[REDACTED]":
+            args.extend(["--header", f"{name}: {value}"])
     if finding.request_body_b64:
         args.extend(["--data-binary", "@request-body.bin"])
     args.append(url)
@@ -115,6 +121,11 @@ def _repro_sh(finding: Finding) -> str:
         note = (
             "# This sink is client-side; curl shows the payload but a real browser\n"
             "# is required to execute/follow it. See poc.md.\n"
+        )
+    if redacted_headers:
+        note += (
+            "# Authentication/session header values were redacted from this bundle.\n"
+            f"# Supply them manually before replaying: {', '.join(redacted_headers)}\n"
         )
     if finding.request_body_b64:
         note += "# Request body is saved in request-body.bin beside this script.\n"
