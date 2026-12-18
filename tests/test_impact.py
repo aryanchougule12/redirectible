@@ -48,6 +48,9 @@ def test_credentials_in_query_finds_bearer_keys_only() -> None:
     assert credentials_in_query("foo=1&bar=2") == []
     # case-insensitive key match
     assert credentials_in_query("CODE=abc") == ["code"]
+    assert credentials_in_query("code=") == []
+    assert credentials_in_query("code=%20") == []
+    assert credentials_in_query("code=&access_token=real") == ["access_token"]
 
 
 def test_proven_oauth_code_theft_from_canary_log() -> None:
@@ -56,7 +59,12 @@ def test_proven_oauth_code_theft_from_canary_log() -> None:
         confidence_tier=Tier.L4_OOB_PROVEN,
         canary_nonce="deadbeef",
         canary_seen=True,
-        canary_hit={"nonce": "deadbeef", "query": "code=SECRET&state=s", "referer": None},
+        canary_hit={
+            "nonce": "deadbeef",
+            "path": "/deadbeef",
+            "query": "code=SECRET&state=s",
+            "referer": None,
+        },
     )
     impact = classify_impact(f)
     assert impact.category is ImpactClass.OAUTH_CODE_THEFT
@@ -68,12 +76,53 @@ def test_proven_token_exfiltration_for_non_oauth_credential() -> None:
     f = _finding(
         param="return",
         confidence_tier=Tier.L4_OOB_PROVEN,
-        canary_hit={"query": "SAMLResponse=PHNhbWw%2B", "referer": None},
+        canary_nonce="deadbeef",
+        canary_seen=True,
+        canary_hit={
+            "nonce": "deadbeef",
+            "path": "/deadbeef",
+            "query": "SAMLResponse=PHNhbWw%2B",
+            "referer": None,
+        },
     )
     impact = classify_impact(f)
     assert impact.category is ImpactClass.TOKEN_EXFILTRATION
     assert impact.proven is True
     assert impact.leaked_params == ["samlresponse"]
+
+
+def test_credentials_are_not_proven_without_matching_l4_evidence() -> None:
+    f = _finding(
+        param="redirect_uri",
+        confidence_tier=Tier.L2_CHAIN,
+        canary_nonce="deadbeef",
+        canary_seen=True,
+        canary_hit={
+            "nonce": "deadbeef",
+            "path": "/deadbeef",
+            "query": "code=SECRET",
+        },
+    )
+    impact = classify_impact(f)
+    assert impact.proven is False
+    assert impact.leaked_params == []
+
+
+def test_credentials_are_not_proven_when_canary_nonce_does_not_match() -> None:
+    f = _finding(
+        param="redirect_uri",
+        confidence_tier=Tier.L4_OOB_PROVEN,
+        canary_nonce="deadbeef",
+        canary_seen=True,
+        canary_hit={
+            "nonce": "othernonce",
+            "path": "/othernonce",
+            "query": "code=SECRET",
+        },
+    )
+    impact = classify_impact(f)
+    assert impact.proven is False
+    assert impact.leaked_params == []
 
 
 def test_oauth_param_without_canary_is_unproven() -> None:
