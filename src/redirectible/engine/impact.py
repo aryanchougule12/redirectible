@@ -78,9 +78,8 @@ class Impact(BaseModel):
     """The concrete consequence of a finding, and whether the scan proved it."""
 
     category: ImpactClass
-    #: True only when the scan independently established this consequence (a
-    #: canary-logged credential, a confirmed off-site landing, a JS sink). False
-    #: means the flow shape warrants it but a live flow is needed to confirm.
+    #: True only when this scanner established the described observation. A
+    #: canary-observed query value is not proof that the value is valid/redeemable.
     proven: bool
     cwe: str
     #: Leaked credential query keys the canary actually logged, if any.
@@ -149,8 +148,8 @@ def classify_impact(finding: Finding) -> Impact:
             ),
         )
 
-    # 2. A credential is proven only when the exact nonce was independently
-    #    observed at the exact canary path, and the finding is marked L4.
+    # 2. A credential-like value is observed only when the exact nonce was
+    #    independently logged at the exact canary path, and finding is L4.
     hit = finding.canary_hit
     valid_canary_evidence = (
         finding.confidence_tier >= Tier.L4_OOB_PROVEN
@@ -168,9 +167,9 @@ def classify_impact(finding: Finding) -> Impact:
     if leaked:
         keys = ", ".join(f"`{k}`" for k in leaked)
         proof = (
-            f"The canary sink logged {keys} arriving at the attacker host "
-            f"(nonce `{finding.canary_nonce}`) -- the credential was delivered "
-            "out of band, not inferred."
+            f"The canary sink logged a non-empty {keys} query parameter at the "
+            f"attacker host (nonce `{finding.canary_nonce}`). Delivery of this "
+            "value was observed; its authenticity and redeemability were not tested."
         )
         if OAUTH_CODE_KEYS & set(leaked):
             return Impact(
@@ -179,7 +178,7 @@ def classify_impact(finding: Finding) -> Impact:
                 cwe=CWE_OPEN_REDIRECT,
                 leaked_params=leaked,
                 oauth_flow=oauth_flow,
-                headline="OAuth authorization code / token theft (proven)",
+                headline="OAuth credential-like parameter delivered (observed)",
                 detail=proof,
             )
         return Impact(
