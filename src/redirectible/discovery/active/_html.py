@@ -21,6 +21,8 @@ _INLINE_URL = re.compile(
 )
 # A meta refresh content value may contain a quoted or unquoted URL.
 _META_REFRESH_URL = re.compile(r"url\s*=\s*(.*?)\s*$", re.IGNORECASE)
+_ABSOLUTE_TEXT_URL = re.compile(r"https?://[^\s'\"<>()]+", re.IGNORECASE)
+_URL_TRAILING = ".,;:!?"
 
 
 def _clean(values: Iterator[str] | list[str]) -> list[str]:
@@ -189,6 +191,12 @@ class _HTMLReferences(HTMLParser):
             for value in _srcset_urls(srcset):
                 self._add(value, resource=True)
 
+        # Inline event handlers often contain a literal JavaScript navigation.
+        for name, value in attrs:
+            if name.lower().startswith("on") and value:
+                for literal in extract_inline_urls(value, max_urls=self.max_links):
+                    self._add(literal, navigation=True)
+
         # Common application-specific navigation hints.
         for name in ("data-href", "data-url", "data-link", "data-redirect", "data-target"):
             value = values.get(name)
@@ -217,6 +225,11 @@ class _HTMLReferences(HTMLParser):
     def handle_data(self, data: str) -> None:
         if self._inline_kind is not None:
             self._inline_chunks.append(data)
+        else:
+            # Preserve the legacy ability to notice absolute URLs in visible text.
+            for match in _ABSOLUTE_TEXT_URL.finditer(data):
+                value = match.group(0).rstrip(_URL_TRAILING)
+                self._add(value, navigation=True)
 
     def handle_endtag(self, tag: str) -> None:
         if self._inline_kind == tag.lower():
