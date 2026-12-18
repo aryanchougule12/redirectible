@@ -897,3 +897,106 @@ async def test_crawler_normalized_fragments_and_hosts_are_fetched_once() -> None
 
     assert got == ["https://norm.test/", "https://norm.test/login"]
     assert sum(1 for url in fetcher.seen if url.endswith("/login")) == 1
+
+
+async def test_crawler_does_not_enqueue_static_assets_as_pages() -> None:
+    pages = {
+        "/": (
+            '<a href="/login">login</a>'
+            '<script src="/assets/app.js"></script>'
+            '<img src="/assets/logo.png">'
+            '<link rel="stylesheet" href="/assets/site.css">'
+        ),
+        "/login": "<html></html>",
+    }
+    fetcher = _GraphFetcher(pages)
+    source = CrawlSource(fetcher, start_url="https://assets.test/")
+    got = [url async for url in source.urls(Scope.resolve("assets.test"))]
+
+    assert got == ["https://assets.test/", "https://assets.test/login"]
+    assert not any("/assets/" in url for url in fetcher.seen)
+
+
+async def test_crawler_extracts_json_response_url_values() -> None:
+    class JsonFetcher:
+        async def fetch(
+            self,
+            url: str,
+            headers: Mapping[str, str] | None = None,
+            *,
+            method: str = "GET",
+            body: bytes | None = None,
+        ) -> ProbeResponse:
+            if url.endswith("/robots.txt"):
+                return ProbeResponse(status_code=200, headers={}, text="")
+            if url.endswith("/"):
+                return ProbeResponse(
+                    status_code=200,
+                    headers={"content-type": "application/json"},
+                    text='{"next":"/account","external":"https://json.test/profile"}',
+                )
+            return ProbeResponse(status_code=200, headers={"content-type": "text/html"}, text="<html></html>")
+
+    source = CrawlSource(JsonFetcher(), start_url="https://json.test/")
+    got = [url async for url in source.urls(Scope.resolve("json.test"))]
+    assert "https://json.test/account" in got
+    assert "https://json.test/profile" in got
+
+
+@pytest.mark.parametrize(
+    ("robots_status", "expected_pages"),
+    [(404, True), (410, True), (403, False), (503, False)],
+)
+async def test_crawler_robots_status_policy(
+    robots_status: int, expected_pages: bool
+) -> None:
+    class RobotsStatusFetcher:
+        def __init__(self) -> None:
+            self.page_fetched = False
+
+        async def fetch(
+            self,
+            url: str,
+            headers: Mapping[str, str] | None = None,
+            *,
+            method: str = "GET",
+            body: bytes | None = None,
+        ) -> ProbeResponse:
+            if url.endswith("/robots.txt"):
+                return ProbeResponse(status_code=robots_status, headers={}, text="")
+            self.page_fetched = True
+            return ProbeResponse(status_code=200, headers={"content-type": "text/html"}, text="<html></html>")
+
+    fetcher = RobotsStatusFetcher()
+    source = CrawlSource(fetcher, start_url="https://robots-policy.test/")
+    got = [url async for url in source.urls(Scope.resolve("robots-policy.test"))]
+
+    assert bool(got) is expected_pages
+    assert fetcher.page_fetched is expected_pages
+
+
+async def test_crawler_skips_oversized_page_body() -> None:
+    class OversizedFetcher:
+        async def fetch(
+            self,
+            url: str,
+            headers: Mapping[str, str] | None = None,
+            *,
+            method: str = "GET",
+            body: bytes | None = None,
+        ) -> ProbeResponse:
+            if url.endswith("/robots.txt"):
+                return ProbeResponse(status_code=200, headers={}, text="")
+            return ProbeResponse(
+                status_code=200,
+                headers={"content-type": "text/html"},
+                text='<a href="/must-not-parse">x</a>' + (" " * 100),
+            )
+
+    source = CrawlSource(
+        OversizedFetcher(),
+        start_url="https://large.test/",
+        max_response_bytes=32,
+    )
+    got = [url async for url in source.urls(Scope.resolve("large.test"))]
+    assert got == ["https://large.test/"]
