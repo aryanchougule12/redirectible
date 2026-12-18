@@ -66,7 +66,7 @@ async def browser_check(
                 await page.route("**/*", replay_initial_request)
                 await page.goto(
                     request.url,
-                    wait_until="domcontentloaded",
+                    wait_until="networkidle",
                     timeout=timeout_ms,
                 )
                 final_url = page.url
