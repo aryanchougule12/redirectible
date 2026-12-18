@@ -13,14 +13,14 @@ never manufactures a canary hit itself.
                   canary origin.
     L3 BROWSER    a headless browser navigated the probe URL and landed on the
                   canary origin. Guarded: unavailable browser => skipped.
-    L4 OOB-PROVEN the canary sink independently logged this probe's unique
-                  nonce. The zero-false-positive tier.
+    L4 OOB-PROVEN a browser reached the canary and its service independently
+                  logged this probe's exact nonce path.
 
 L2 vs L4 is the crucial distinction. L2 is *our* computation: we parsed each
 hop and concluded the final origin equals the canary. L4 is an *independent*
-observation: a separate service recorded a request carrying our one-time nonce,
-so the navigation provably happened end to end. L2 can in principle be fooled
-by a resolver bug; L4 cannot, which is why only L4 is called proven.
+observation: after the browser navigation, a separate service recorded a request
+at the exact one-time nonce path. This is stronger end-to-end evidence, not a
+mathematical guarantee of zero false positives.
 """
 
 from __future__ import annotations
