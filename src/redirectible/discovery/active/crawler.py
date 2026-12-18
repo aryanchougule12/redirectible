@@ -11,7 +11,7 @@ from urllib.robotparser import RobotFileParser
 from ...engine.probe import Fetcher, ProbeError
 from ...engine.scope import ScopeView
 from ._html import extract_json_links, extract_navigation_links
-from .render import PageRenderer, render_links
+from .render import PageRenderer, RequestPolicy, render_links
 
 _USER_AGENT = "redirectible/0.1"
 _ACCEPT = "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.1"
@@ -150,16 +150,39 @@ class CrawlSource:
             cache[origin] = policy
         return policy
 
-    async def _rendered_links(self, url: str, scope: ScopeView) -> list[str]:
+    async def _request_allowed(
+        self,
+        url: str,
+        scope: ScopeView,
+        robots_cache: dict[str, RobotFileParser],
+    ) -> bool:
+        normalized = normalize_url(url)
+        if normalized is None or not scope.allows(normalized):
+            return False
+        policy = await self._robots_for(normalized, robots_cache)
+        return policy.can_fetch(_USER_AGENT, normalized)
+
+    async def _rendered_links(
+        self,
+        url: str,
+        scope: ScopeView,
+        robots_cache: dict[str, RobotFileParser],
+    ) -> list[str]:
         renderer = self.renderer or render_links
-        links = await renderer(url, scope)
+
+        async def request_policy(candidate: str) -> bool:
+            return await self._request_allowed(candidate, scope, robots_cache)
+
+        links = await renderer(url, scope, request_policy)
         if links is None:
             self.render_degraded = True
             self.render = False
             return []
         return links
 
-    async def _page_links(self, url: str, scope: ScopeView) -> list[str]:
+    async def _page_links(
+        self, url: str, scope: ScopeView, robots_cache: dict[str, RobotFileParser]
+    ) -> list[str]:
         """Fetch one page and return redirect destinations or parsed page links."""
         try:
             response = await self.fetcher.fetch(url, headers=self._headers())
@@ -194,7 +217,7 @@ class CrawlSource:
             raw_links = []
 
         if self.render:
-            raw_links.extend(await self._rendered_links(url, scope))
+            raw_links.extend(await self._rendered_links(url, scope, robots_cache))
         return raw_links[: self.max_links_per_page]
 
     async def urls(self, scope: ScopeView) -> AsyncIterator[str]:
@@ -232,7 +255,7 @@ class CrawlSource:
             for index in range(0, len(fetchable), self.concurrency):
                 chunk = fetchable[index : index + self.concurrency]
                 results = await asyncio.gather(
-                    *(self._page_links(url, scope) for url in chunk)
+                    *(self._page_links(url, scope, robots_cache) for url in chunk)
                 )
                 for source_url, raw_links in zip(chunk, results, strict=True):
                     next_depth = depth_of[source_url] + 1
