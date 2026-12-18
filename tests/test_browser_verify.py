@@ -40,6 +40,9 @@ async def test_browser_check_replays_method_headers_and_body(monkeypatch: Any) -
         async def route(self, _pattern: str, handler: Any) -> None:
             self.handler = handler
 
+        async def evaluate(self, _expression: str, marker: str) -> bool:
+            return marker == "browser-proof-marker"
+
         async def goto(self, url: str, **_kwargs: Any) -> None:
             await self.handler(
                 FakeRoute(
@@ -88,10 +91,12 @@ async def test_browser_check_replays_method_headers_and_body(monkeypatch: Any) -
         method="POST",
         headers={"content-type": "application/json", "x-tenant-context": "tenant-marker"},
         body=b'{"next":"https://canary.example/nonce"}',
+        script_marker="browser-proof-marker",
     )
     result = await browser_check(request)
 
     assert result.final_host == "canary.example"
+    assert result.script_executed is True
     assert captured[0]["method"] == "POST"
     assert captured[0]["post_data"] == request.body
     assert captured[0]["headers"]["x-tenant-context"] == "tenant-marker"

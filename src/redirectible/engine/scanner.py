@@ -52,6 +52,15 @@ class Candidate:
     nonce: str | None  # set for canary (L4-capable) payloads
     shape_index: int | None  # index into nonce_payloads, for re-minting
     requires_browser: bool = False
+    script_marker: str | None = None
+
+
+def _script_execution_payload(marker: str) -> str:
+    """Return a benign javascript: probe that changes only a local DOM marker."""
+    return (
+        "javascript:document.documentElement.setAttribute("
+        f"'data-redirectible-executed','{marker}')"
+    )
 
 
 def _sort_key(c: Candidate) -> tuple[int, int, int, str]:
@@ -98,16 +107,41 @@ def _build_candidates(
         )[i]
         cands.append(Candidate(payload, evaluate(payload, trusted_base), nonce, i))
 
-    # Dangerous-scheme escalation payloads (javascript:/data:) carry no nonce;
-    # they prove client-side code exec, not an off-site navigation.
+    # Dangerous schemes need a browser-specific proof. Replace generic
+    # javascript: alert probes with a unique local DOM marker so the browser can
+    # confirm execution without dialogs, network beacons or data collection.
     seen = {c.payload for c in cands}
-    for rp in generate_ranked(trusted_base, canary_host, max_candidates=150, depth=1):
-        if not rp.result.is_dangerous_scheme or rp.payload in seen:
-            continue
-        cands.append(Candidate(rp.payload, rp.result, None, None))
-        seen.add(rp.payload)
-        if sum(1 for c in cands if c.result.is_dangerous_scheme) >= max_dangerous:
-            break
+    ranked_dangerous = [
+        item
+        for item in generate_ranked(
+            trusted_base, canary_host, max_candidates=150, depth=1
+        )
+        if item.result.is_dangerous_scheme and item.payload not in seen
+    ]
+    javascript_item = next(
+        (item for item in ranked_dangerous if urlsplit(item.payload).scheme.lower() == "javascript"),
+        None,
+    )
+    ordered_dangerous = (
+        ([javascript_item] if javascript_item is not None else [])
+        + [item for item in ranked_dangerous if item is not javascript_item]
+    )
+    for item in ordered_dangerous[: max(0, max_dangerous)]:
+        if urlsplit(item.payload).scheme.lower() == "javascript":
+            marker = mint_nonce()
+            payload = _script_execution_payload(marker)
+            cands.append(
+                Candidate(
+                    payload,
+                    evaluate(payload, trusted_base),
+                    None,
+                    None,
+                    script_marker=marker,
+                )
+            )
+        else:
+            cands.append(Candidate(item.payload, item.result, None, None))
+        seen.add(item.payload)
 
     cands.sort(key=_sort_key)
     return cands
@@ -150,6 +184,39 @@ def _candidates_for(
         )
         seen = {candidate.payload for candidate in candidates}
         for item in ranked:
+            if urlsplit(item.payload).scheme.lower() == "javascript":
+                marker_candidate = next(
+                    (candidate for candidate in candidates if candidate.script_marker),
+                    None,
+                )
+                if marker_candidate is None:
+                    marker = mint_nonce()
+                    payload = _script_execution_payload(marker)
+                    candidates.append(
+                        Candidate(
+                            payload,
+                            evaluate(payload, trusted_base),
+                            None,
+                            None,
+                            requires_browser=requires_browser,
+                            script_marker=marker,
+                        )
+                    )
+                elif requires_browser and not marker_candidate.requires_browser:
+                    candidates = [
+                        Candidate(
+                            candidate.payload,
+                            candidate.result,
+                            candidate.nonce,
+                            candidate.shape_index,
+                            requires_browser=True,
+                            script_marker=candidate.script_marker,
+                        )
+                        if candidate is marker_candidate else candidate
+                        for candidate in candidates
+                    ]
+                seen.add(item.payload)
+                continue
             if item.payload in seen:
                 if requires_browser:
                     candidates = [
@@ -159,6 +226,7 @@ def _candidates_for(
                             candidate.nonce,
                             candidate.shape_index,
                             requires_browser=True,
+                            script_marker=candidate.script_marker,
                         )
                         if candidate.payload == item.payload
                         else candidate
@@ -207,9 +275,14 @@ def _surface_of(v: Verification) -> str | None:
 _CLIENT_SIDE_SURFACES = {"js_sink"}
 
 
-def _is_xss(v: Verification) -> bool:
-    """A dangerous scheme reaching a client-side execution sink: real code exec."""
+def _is_script_sink_candidate(v: Verification) -> bool:
+    """A dangerous scheme was reflected into a JS sink; execution is unproven."""
     return v.dangerous and _surface_of(v) in _CLIENT_SIDE_SURFACES
+
+
+def _is_xss(v: Verification) -> bool:
+    """A browser-confirmed dangerous-scheme execution in a client-side sink."""
+    return _is_script_sink_candidate(v) and v.script_executed
 
 
 @dataclass
@@ -258,6 +331,7 @@ class Scanner:
             canary_base=self.canary_base,
             canary_ip=self.canary_ip,
             browser_check=self.browser_check,
+            script_marker=c.script_marker,
             max_hops=self.max_hops,
             headers=headers,
             injection=injection,
@@ -392,7 +466,7 @@ class Scanner:
         emit = (
             best_v.reached[Tier.L1_HEADER]
             or best_v.tier >= Tier.L2_CHAIN
-            or _is_xss(best_v)
+            or _is_script_sink_candidate(best_v)
         )
         if not emit:
             return []
@@ -447,6 +521,7 @@ class Scanner:
             canary_hit=best_v.canary_hit,
             final_host=best_v.final_host,
             dangerous=xss,
+            script_execution_confirmed=best_v.script_executed,
             severity=severity,
             reproduced=reproduced,
             stop_reason=best_v.notes,
@@ -498,6 +573,23 @@ class Scanner:
         injection: Injection,
     ) -> bool:
         """Re-verify a confirmed hit with a fresh nonce; True if it reproduces."""
+        if candidate.script_marker is not None:
+            # Re-run script execution with a fresh, unpredictable marker so a
+            # stale DOM attribute or coincidental reflection cannot reproduce it.
+            marker2 = mint_nonce()
+            payload2 = _script_execution_payload(marker2)
+            recheck = Candidate(
+                payload2,
+                evaluate(payload2, trusted_base),
+                None,
+                None,
+                requires_browser=candidate.requires_browser,
+                script_marker=marker2,
+            )
+            verification = await self._verify(
+                recheck, entry, param, headers, injection
+            )
+            return _is_xss(verification)
         if candidate.shape_index is None or trusted_base.host is None:
             # No nonce-bearing shape to re-mint (e.g. dangerous/header payload):
             # re-run as-is.
