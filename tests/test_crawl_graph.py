@@ -5,12 +5,15 @@ from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 from redirectible.detect import ProbeResponse
+from redirectible.differential.origin import Origin
 from redirectible.discovery.active._html import (
     extract_navigation_references,
     extract_resource_references,
 )
 from redirectible.discovery.active.crawler import CrawlEvent, CrawlSource
-from redirectible.engine.scope import Scope
+from redirectible.engine.finding import Finding
+from redirectible.engine.pipeline import Stat, run_hunt_stream
+from redirectible.engine.scope import Scope, ScopedFetcher
 
 
 @dataclass
@@ -218,3 +221,58 @@ def test_websocket_frame_keeps_reference_provenance() -> None:
     assert frame["scope_status"] == "in_scope"
     assert frame["crawl_status"] == "queued"
     assert frame["reference_type"] == "anchor"
+
+
+@dataclass
+class _NoopScanner:
+    async def scan_param(
+        self,
+        entry: str,
+        param: str | None,
+        trusted_base: Origin,
+        *,
+        headers: dict[str, str] | None = None,
+        synthetic: bool = False,
+    ) -> list[Finding]:
+        return []
+
+
+async def test_robots_blocked_reference_is_classified_but_not_scanned() -> None:
+    root = "https://www.example.com/"
+    session = (
+        "https://session.example.com/session?action=register"
+        "&userOrigin=EXAMPLE&ptrt=https%3A%2F%2Fwww.example.com%2F"
+    )
+    fetcher = _GraphFetcher(
+        pages={"www.example.com/": '<a href="' + session + '">Register</a>'}
+    )
+    scope = Scope.resolve(root, include_subdomains=True)
+    scoped = ScopedFetcher(inner=fetcher, scope=scope)
+    source = CrawlSource(scoped, start_url=root, max_urls=20, max_depth=2)
+    stats: list[Stat] = []
+
+    await run_hunt_stream(
+        scope=scope,
+        sources=[source],
+        scanner=_NoopScanner(),
+        trusted_base=Origin("https", "www.example.com"),
+        scoped=scoped,
+        workers=1,
+        queue_size=8,
+        on_stat=stats.append,
+    )
+
+    classification = next(
+        event
+        for event in stats
+        if event.kind == "classification"
+        and event.url == session
+        and event.candidate_status == "reference_qualified"
+    )
+    assert "ptrt" in classification.reason
+    assert not any(
+        event.kind == "scan" and event.url == session
+        for event in stats
+    )
+    assert session not in fetcher.requests
+    assert "https://session.example.com/robots.txt" in fetcher.requests
