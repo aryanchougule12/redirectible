@@ -80,7 +80,7 @@ def _request_http(finding: Finding) -> str:
             body_text = body.decode("utf-8")
         except UnicodeDecodeError:
             body_text = "[binary request body saved as request-body.bin]"
-    return "\\r\\n".join(lines) + "\\r\\n\\r\\n" + body_text
+    return "\r\n".join(lines) + "\r\n\r\n" + body_text
 
 def _response_http(finding: Finding) -> str:
     if not finding.chain:
