@@ -12,7 +12,7 @@ when Chromium is unavailable, which is the documented fallback.
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -232,7 +232,7 @@ async def test_httpx_cookie_jar_context_skips_unauthenticated_browser_replay() -
         async def fetch(
             self,
             url: str,
-            headers: dict[str, str] | None = None,
+            headers: Mapping[str, str] | None = None,
             *,
             method: str = "GET",
             body: bytes | None = None,
