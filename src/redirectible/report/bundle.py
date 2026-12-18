@@ -112,14 +112,15 @@ def _repro_sh(finding: Finding) -> str:
     note = ""
     if finding.surface in {"js_sink", "meta_refresh"}:
         note = (
-            "# This sink is client-side; curl shows the payload but a real browser\\n"
-            "# is required to execute/follow it. See poc.md.\\n"
+            "# This sink is client-side; curl shows the payload but a real browser\n"
+            "# is required to execute/follow it. See poc.md.\n"
         )
     if finding.request_body_b64:
-        note += "# Request body is saved in request-body.bin beside this script.\\n"
-    return "#!/usr/bin/env bash\\nset -euo pipefail\\n" + note + " ".join(
+        note += "# Request body is saved in request-body.bin beside this script.\n"
+    return "#!/usr/bin/env bash\nset -euo pipefail\n" + note + " ".join(
         shlex.quote(arg) for arg in args
-    ) + "\\n"
+    ) + "\n"
+
 
 @dataclass(frozen=True)
 class BundlePaths:
