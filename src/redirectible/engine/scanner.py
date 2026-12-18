@@ -71,7 +71,11 @@ def _stronger(current: list[Finding], other: list[Finding]) -> list[Finding]:
 
 
 def _build_candidates(
-    trusted_base: Origin, canary_host: str, *, canary_ip: str | None = None,
+    trusted_base: Origin,
+    canary_host: str,
+    *,
+    canary_ip: str | None = None,
+    canary_port: int | None = None,
     max_dangerous: int = 3,
 ) -> list[Candidate]:
     """Canary nonce payloads (one fresh nonce each) plus dangerous-scheme ones."""
@@ -82,10 +86,14 @@ def _build_candidates(
 
     # One nonce per shape so an OOB hit maps to exactly one payload.
     probe_nonce = mint_nonce()
-    shapes = nonce_payloads(canary_host, probe_nonce, host, trusted_base.scheme, canary_ip)
+    shapes = nonce_payloads(
+        canary_host, probe_nonce, host, trusted_base.scheme, canary_ip, canary_port
+    )
     for i in range(len(shapes)):
         nonce = mint_nonce()
-        payload = nonce_payloads(canary_host, nonce, host, trusted_base.scheme, canary_ip)[i]
+        payload = nonce_payloads(
+            canary_host, nonce, host, trusted_base.scheme, canary_ip, canary_port
+        )[i]
         cands.append(Candidate(payload, evaluate(payload, trusted_base), nonce, i))
 
     # Dangerous-scheme escalation payloads (javascript:/data:) carry no nonce;
@@ -106,6 +114,7 @@ def _build_candidates(
 def _candidates_for(
     injection: Injection, trusted_base: Origin, canary_host: str,
     canary_ip: str | None = None,
+    canary_port: int | None = None,
 ) -> list[Candidate]:
     """Candidates for one injection.
 
@@ -114,8 +123,13 @@ def _candidates_for(
     Every other location consumes a URL and uses the full nonce/dangerous set.
     """
     if injection.location == "header":
-        return [Candidate(canary_host, evaluate(canary_host, trusted_base), None, None)]
-    return _build_candidates(trusted_base, canary_host, canary_ip=canary_ip)
+        authority = (
+            f"{canary_host}:{canary_port}" if canary_port is not None else canary_host
+        )
+        return [Candidate(authority, evaluate(authority, trusted_base), None, None)]
+    return _build_candidates(
+        trusted_base, canary_host, canary_ip=canary_ip, canary_port=canary_port
+    )
 
 
 def _chain_hops(chain: ChainResult) -> list[ChainHop]:
@@ -273,8 +287,13 @@ class Scanner:
         ):
             return []  # detector misfires here; everything is suspect
 
+        canary_port = urlsplit(self.canary_base).port
         candidates = _candidates_for(
-            injection, trusted_base, self.canary_host, self.canary_ip
+            injection,
+            trusted_base,
+            self.canary_host,
+            self.canary_ip,
+            canary_port,
         )
         results = await asyncio.gather(
             *(self._verify(c, entry, param, headers, injection) for c in candidates),
@@ -421,7 +440,12 @@ class Scanner:
             return v.tier >= Tier.L2_CHAIN
         nonce2 = mint_nonce()
         payload2 = nonce_payloads(
-            self.canary_host, nonce2, trusted_base.host, trusted_base.scheme, self.canary_ip
+            self.canary_host,
+            nonce2,
+            trusted_base.host,
+            trusted_base.scheme,
+            self.canary_ip,
+            urlsplit(self.canary_base).port,
         )[candidate.shape_index]
         recheck = Candidate(
             payload2, evaluate(payload2, trusted_base), nonce2, candidate.shape_index
