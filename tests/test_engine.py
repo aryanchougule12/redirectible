@@ -492,12 +492,14 @@ async def test_sink_dangerous_is_only_a_candidate_without_browser_proof() -> Non
     finding = findings[0]
     assert finding.confidence_tier == Tier.L1_HEADER
     assert finding.surface == "js_sink"
+    # The best no-browser result is a separate, L1 JavaScript-navigation
+    # redirect candidate; the lower-ranked javascript: marker is not promoted.
     assert finding.dangerous is False
-    assert finding.script_execution_candidate is True
+    assert finding.script_execution_candidate is False
     assert finding.script_execution_confirmed is False
     assert finding.severity is Severity.MEDIUM
     assert finding.impact is not None
-    assert finding.impact.category.value == "client_side_exec"
+    assert finding.impact.category.value == "offsite_phishing"
     assert finding.impact.proven is False
 
 

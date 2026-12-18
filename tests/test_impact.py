@@ -146,13 +146,32 @@ def test_plain_confirmed_redirect_is_proven_phishing() -> None:
     assert impact.proven is True
 
 
-def test_dangerous_scheme_is_client_side_exec() -> None:
+def test_unconfirmed_script_execution_candidate_is_not_proven() -> None:
     f = _finding(
-        param="next",
-        dangerous=True,
-        severity=Severity.CRITICAL,
-        confidence_tier=Tier.L1_HEADER,
+        payload="javascript:void(document.documentElement.setAttribute('marker','value'))",
+        surface="js_sink",
+        script_execution_candidate=True,
+        script_execution_confirmed=False,
+        dangerous=False,
+        severity=Severity.MEDIUM,
+        confidence_tier=Tier.L0_CANDIDATE,
     )
     impact = classify_impact(f)
     assert impact.category is ImpactClass.CLIENT_SIDE_EXEC
     assert impact.cwe == "CWE-79"
+    assert impact.proven is False
+    assert "Potential" in impact.headline
+
+
+def test_dangerous_scheme_is_client_side_exec() -> None:
+    f = _finding(
+        param="next",
+        dangerous=True,
+        script_execution_confirmed=True,
+        severity=Severity.CRITICAL,
+        confidence_tier=Tier.L3_BROWSER,
+    )
+    impact = classify_impact(f)
+    assert impact.category is ImpactClass.CLIENT_SIDE_EXEC
+    assert impact.cwe == "CWE-79"
+    assert impact.proven is True
