@@ -1,0 +1,187 @@
+from __future__ import annotations
+
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from urllib.parse import urlsplit
+
+from redirectible.discovery.active.crawler import CrawlEvent, CrawlSource
+from redirectible.discovery.active._html import (
+    extract_navigation_references,
+    extract_resource_references,
+)
+from redirectible.detect import ProbeResponse
+from redirectible.engine.scope import Scope
+
+
+@dataclass
+class _GraphFetcher:
+    """Small deterministic site with a robots-blocked session host."""
+
+    pages: dict[str, str] = field(default_factory=dict)
+    requests: list[str] = field(default_factory=list)
+
+    async def fetch(
+        self,
+        url: str,
+        headers: Mapping[str, str] | None = None,
+        *,
+        method: str = "GET",
+        body: bytes | None = None,
+    ) -> ProbeResponse:
+        self.requests.append(url)
+        parts = urlsplit(url)
+        if parts.path == "/robots.txt":
+            if parts.hostname == "session.example.com":
+                return ProbeResponse(
+                    status_code=200,
+                    headers={"content-type": "text/plain"},
+                    text="User-agent: *\\nDisallow: /\\n",
+                )
+            return ProbeResponse(status_code=404, headers={}, text="")
+        text = self.pages.get(f"{parts.hostname}{parts.path}", "")
+        return ProbeResponse(
+            status_code=200,
+            headers={"content-type": "text/html"},
+            text=text,
+        )
+
+
+def test_html_extraction_preserves_navigation_and_resource_provenance() -> None:
+    html = (
+        '<a href="https://session.example.com/session?action=register'
+        '&amp;ptrt=https%3A%2F%2Fwww.example.com%2F">Register</a>'
+        '<img src="https://cdn.example.com/logo.png">'
+        '<script src="https://static.example.com/app.js"></script>'
+    )
+
+    navigation = extract_navigation_references(html)
+    resources = extract_resource_references(html)
+
+    assert navigation == [
+        (
+            "https://session.example.com/session?action=register"
+            "&amp;ptrt=https%3A%2F%2Fwww.example.com%2F",
+            "anchor",
+        )
+    ]
+    assert ("https://cdn.example.com/logo.png", "image_src") in resources
+    assert ("https://static.example.com/app.js", "script_src") in resources
+
+
+async def test_reference_is_recorded_even_when_robots_blocks_the_child() -> None:
+    root = "https://www.example.com/"
+    session = (
+        "https://session.example.com/session?action=register"
+        "&ptrt=https%3A%2F%2Fwww.example.com%2F"
+    )
+    fetcher = _GraphFetcher(
+        pages={
+            "www.example.com/": (
+                '<a href="' + session + '">Register</a>'
+                '<img src="https://cdn.example.com/logo.png">'
+            )
+        }
+    )
+    events: list[CrawlEvent] = []
+    source = CrawlSource(
+        fetcher,
+        start_url=root,
+        max_urls=20,
+        max_depth=3,
+        on_event=events.append,
+    )
+
+    yielded = [url async for url in source.urls(Scope.resolve(root, include_subdomains=True))]
+
+    assert yielded == [root]
+    session_reference = next(
+        event
+        for event in events
+        if event.kind == "reference" and event.url == session
+    )
+    assert session_reference.parent_url == root
+    assert session_reference.depth == 1
+    assert session_reference.reference_type == "anchor"
+    assert session_reference.scope_status == "in_scope"
+
+    robots_block = next(
+        event
+        for event in events
+        if event.kind == "crawl" and event.url == session
+    )
+    assert robots_block.crawl_status == "robots_blocked"
+    assert robots_block.reason == "robots_disallow"
+
+    # The session destination itself must never be fetched; only its robots file is read.
+    assert session not in fetcher.requests
+    assert "https://session.example.com/robots.txt" in fetcher.requests
+
+    resource_reference = next(
+        event
+        for event in events
+        if event.kind == "reference" and event.url == "https://cdn.example.com/logo.png"
+    )
+    assert resource_reference.reference_type == "image_src"
+    assert resource_reference.crawl_status == "resource_not_crawled"
+
+
+async def test_max_depth_is_reported_and_depth_limit_page_is_not_expanded() -> None:
+    root = "https://www.example.com/"
+    depth_one = "https://www.example.com/one"
+    fetcher = _GraphFetcher(
+        pages={
+            "www.example.com/": '<a href="/one">one</a>',
+            "www.example.com/one": '<a href="/two">two</a>',
+        }
+    )
+    events: list[CrawlEvent] = []
+    source = CrawlSource(
+        fetcher,
+        start_url=root,
+        max_urls=20,
+        max_depth=1,
+        on_event=events.append,
+    )
+
+    yielded = [url async for url in source.urls(Scope.resolve(root))]
+
+    assert yielded == [root, depth_one]
+    assert "https://www.example.com/one" not in fetcher.requests
+    stop = next(
+        event
+        for event in events
+        if event.kind == "crawl" and event.url == depth_one and event.crawl_status == "depth_limit"
+    )
+    assert stop.depth == 1
+    assert stop.reason == "max_depth_reached_without_expansion"
+
+
+async def test_reference_visibility_is_not_cut_off_by_crawl_url_budget() -> None:
+    root = "https://www.example.com/"
+    first = "https://www.example.com/first"
+    second = "https://www.example.com/second"
+    fetcher = _GraphFetcher(
+        pages={
+            "www.example.com/": '<a href="/first">first</a><a href="/second">second</a>'
+        }
+    )
+    events: list[CrawlEvent] = []
+    source = CrawlSource(
+        fetcher,
+        start_url=root,
+        max_urls=2,
+        max_depth=0,
+        on_event=events.append,
+    )
+
+    yielded = [url async for url in source.urls(Scope.resolve(root))]
+
+    assert yielded == [root]
+    assert any(event.kind == "reference" and event.url == first for event in events)
+    limited = next(
+        event
+        for event in events
+        if event.kind == "reference" and event.url == second
+    )
+    assert limited.crawl_status == "url_limit"
+    assert limited.reason == "max_urls_reached"
