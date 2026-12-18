@@ -42,8 +42,28 @@ if TYPE_CHECKING:
 app = typer.Typer(
     name="redirectible",
     help="Parser-differential open redirect detection framework.",
-    no_args_is_help=True,
 )
+
+
+@app.callback(invoke_without_command=True)
+def _default(
+    ctx: typer.Context,
+    port: Annotated[int, typer.Option("--port", help="Port to listen on (127.0.0.1).")] = 8090,
+    open_browser: Annotated[
+        bool, typer.Option("--open/--no-open", help="Open the dashboard in a browser.")
+    ] = True,
+) -> None:
+    """Run the local web dashboard. With a subcommand, dispatch to it instead.
+
+    So bare ``redirectible`` starts the dashboard and opens a browser, while
+    ``redirectible hunt ...`` (and every other subcommand), ``--help`` and
+    ``version`` keep working unchanged.
+    """
+    if ctx.invoked_subcommand is not None:
+        return
+    from .web import run_web
+
+    run_web(port, open_browser=open_browser)
 
 _DEFAULT_RATE = 5.0
 _DEFAULT_CONCURRENCY = 8
@@ -928,17 +948,22 @@ def tui() -> None:
 @app.command()
 def web(
     port: Annotated[int, typer.Option("--port", help="Port to listen on (127.0.0.1).")] = 8090,
+    open_browser: Annotated[
+        bool, typer.Option("--open/--no-open", help="Open the dashboard in a browser.")
+    ] = True,
 ) -> None:
     """Launch the local web dashboard with live findings over a WebSocket.
 
     A browser front-end over the streaming pipeline, served on 127.0.0.1 only:
     open http://127.0.0.1:<port>/, pick sources, tick the authorization box, and
     watch discovery counts, the candidate funnel, and confirmed findings stream
-    into the table live over a WebSocket. Stop drains gracefully.
+    into the table live over a WebSocket. Stop drains gracefully. This behaves
+    exactly like bare ``redirectible``: it picks the next free port if the
+    requested one is busy and opens a browser unless ``--no-open`` is given.
     """
     from .web import run_web
 
-    run_web(port)
+    run_web(port, open_browser=open_browser)
 
 
 @app.command()

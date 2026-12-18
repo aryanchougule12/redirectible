@@ -458,7 +458,114 @@ def test_server_binds_to_loopback_only(monkeypatch: Any) -> None:
     import uvicorn
 
     monkeypatch.setattr(uvicorn, "run", fake_run)
-    run_web(port=8091)
+    run_web(port=8091, open_browser=False)
     assert captured["host"] == "127.0.0.1"
     assert captured["host"] != "0.0.0.0"
     assert captured["port"] == 8091
+
+
+class _FakeTimer:
+    """Records the scheduled browser-open and runs it at once on start()."""
+
+    calls: list[tuple[float, Any]] = []
+
+    def __init__(self, interval: float, func: Any) -> None:
+        self.interval = interval
+        self.func = func
+
+    def start(self) -> None:
+        type(self).calls.append((self.interval, self.func))
+        self.func()
+
+
+def _capture_run(monkeypatch: Any) -> dict[str, Any]:
+    """Stub ``uvicorn.run`` so run_web never blocks; capture its kwargs."""
+    import uvicorn
+
+    captured: dict[str, Any] = {}
+
+    def fake_run(app: object, **kwargs: Any) -> None:
+        captured.update(kwargs)
+
+    monkeypatch.setattr(uvicorn, "run", fake_run)
+    return captured
+
+
+def test_run_web_opens_browser_when_requested(monkeypatch: Any) -> None:
+    import threading
+    import webbrowser
+
+    captured = _capture_run(monkeypatch)
+    opened: list[str] = []
+    _FakeTimer.calls = []
+
+    def fake_open(url: str, *args: Any, **kwargs: Any) -> bool:
+        opened.append(url)
+        return True
+
+    monkeypatch.setattr(webbrowser, "open", fake_open)
+    monkeypatch.setattr(threading, "Timer", _FakeTimer)
+
+    run_web(port=8099, open_browser=True)
+
+    assert captured["host"] == "127.0.0.1"  # loopback bind unchanged
+    assert _FakeTimer.calls, "a browser open was scheduled off the main thread"
+    assert opened == [f"http://127.0.0.1:{captured['port']}/"]
+
+
+def test_run_web_skips_browser_when_disabled(monkeypatch: Any) -> None:
+    import threading
+    import webbrowser
+
+    _capture_run(monkeypatch)
+    opened: list[str] = []
+    _FakeTimer.calls = []
+
+    def fake_open(url: str, *args: Any, **kwargs: Any) -> bool:
+        opened.append(url)
+        return True
+
+    monkeypatch.setattr(webbrowser, "open", fake_open)
+    monkeypatch.setattr(threading, "Timer", _FakeTimer)
+
+    run_web(port=8099, open_browser=False)
+
+    assert _FakeTimer.calls == []
+    assert opened == []
+
+
+def test_run_web_browser_open_failure_never_crashes(monkeypatch: Any) -> None:
+    import threading
+    import webbrowser
+
+    _capture_run(monkeypatch)
+    _FakeTimer.calls = []
+
+    def _boom(url: str, *args: Any, **kwargs: Any) -> bool:
+        raise RuntimeError("no browser here")
+
+    monkeypatch.setattr(webbrowser, "open", _boom)
+    monkeypatch.setattr(threading, "Timer", _FakeTimer)
+
+    # The scheduled open raises, but run_web swallows it so the server still runs.
+    run_web(port=8099, open_browser=True)
+    assert _FakeTimer.calls, "the open was scheduled; its failure was swallowed"
+
+
+def test_run_web_busy_port_falls_through_to_next_free(monkeypatch: Any) -> None:
+    import socket
+
+    captured = _capture_run(monkeypatch)
+
+    busy = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    busy.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    busy.bind(("127.0.0.1", 8099))
+    busy.listen()
+    try:
+        run_web(port=8099, open_browser=False)
+    finally:
+        busy.close()
+
+    assert captured["host"] == "127.0.0.1"
+    assert captured["port"] != 8099
+    assert 8099 < captured["port"] <= 8099 + 10

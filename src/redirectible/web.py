@@ -33,6 +33,9 @@ as ``hunt --stream``.
 from __future__ import annotations
 
 import asyncio
+import socket
+import threading
+import webbrowser
 from collections.abc import Mapping
 from typing import Any, cast
 
@@ -362,11 +365,65 @@ async def _run_socket(
             pass
 
 
-def run_web(port: int = 8090) -> None:
-    """Serve the dashboard on ``127.0.0.1:<port>`` (blocking)."""
+#: How many consecutive ports to try (``port`` .. ``port + _PORT_SCAN - 1``)
+#: before giving up, when the requested port is busy.
+_PORT_SCAN = 11
+
+
+def _find_free_port(start: int) -> int | None:
+    """First free loopback port in ``[start, start + _PORT_SCAN)``, or ``None``.
+
+    The bind test mirrors uvicorn's own bind (loopback, ``SO_REUSEADDR``) so a
+    port this accepts is one uvicorn can then bind. There is a tiny race between
+    the test and ``uvicorn.run`` on the same port; for a single local dashboard
+    that is acceptable, and the printed URL still tells the operator where it
+    landed.
+    """
+    for candidate in range(start, start + _PORT_SCAN):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            try:
+                sock.bind((_BIND_HOST, candidate))
+            except OSError:
+                continue
+            return candidate
+    return None
+
+
+def run_web(port: int = 8090, *, open_browser: bool = True) -> None:
+    """Serve the dashboard on ``127.0.0.1:<port>`` (blocking).
+
+    If ``port`` is busy, the next few ports are tried and the first free one is
+    used; if none is free, this exits with a clear message. The chosen URL is
+    always printed. When ``open_browser`` is set, a browser is opened at that URL
+    shortly after the server starts, off the main thread so startup never
+    blocks; a failure to open (headless box, no browser) is swallowed -- the
+    printed URL is the fallback, and browser-opening never crashes the server.
+    """
     import uvicorn
 
-    uvicorn.run(create_web_app(), host=_BIND_HOST, port=port, log_level="warning")
+    chosen = _find_free_port(port)
+    if chosen is None:
+        raise SystemExit(
+            f"redirectible: no free port in {port}-{port + _PORT_SCAN - 1} on "
+            f"{_BIND_HOST}; pass --port to choose another."
+        )
+    url = f"http://{_BIND_HOST}:{chosen}/"
+    print(f"redirectible dashboard \u2192 {url}", flush=True)
+
+    if open_browser:
+
+        def _open() -> None:
+            try:
+                webbrowser.open(url)
+            except Exception:
+                # Headless box, no browser, or a flaky opener: the printed URL is
+                # the fallback. Opening the browser must never take down the server.
+                pass
+
+        threading.Timer(1.0, _open).start()
+
+    uvicorn.run(create_web_app(), host=_BIND_HOST, port=chosen, log_level="warning")
 
 
 # --- the single-page dashboard (dependency-light: inline HTML/CSS/JS) ---------
