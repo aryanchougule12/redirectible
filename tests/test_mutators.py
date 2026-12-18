@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import pytest
 
+from redirectible.differential.origin import Origin
+from redirectible.differential.panel import evaluate
 from redirectible.mutators.grammar import (
+    DEFAULT_MUTATORS,
+    EXPERIMENTAL_MUTATORS,
     MutationContext,
     _ip_forms,
     compose,
@@ -18,6 +22,15 @@ from redirectible.mutators.grammar import (
     layer_encode,
     mutator,
     registered_mutators,
+)
+from redirectible.mutators.packs import (
+    PAYLOAD_PACKS,
+    PAYLOAD_TECHNIQUES,
+    generate_from_packs,
+    payload_pack_document,
+    resolve_mutators,
+    validate_payload_catalogue,
+    validate_payload_pack_selection,
 )
 
 CTX = MutationContext(trusted_host="trusted.com", canary_host="evil.example")
@@ -160,6 +173,85 @@ def test_compose_depth2_layers_double_encoding_and_dedups() -> None:
 def test_compose_respects_max_candidates() -> None:
     out = compose(CTX, [get_mutator(n) for n in BASE_MUTATORS], max_candidates=7)
     assert len(out) <= 7
+
+
+def test_payload_catalogue_covers_every_registered_mutator() -> None:
+    validate_payload_catalogue()
+    assert {technique.mutator for technique in PAYLOAD_TECHNIQUES} == set(
+        registered_mutators()
+    )
+    assert len({pack.id for pack in PAYLOAD_PACKS}) == len(PAYLOAD_PACKS)
+    assert all(pack.version.count(".") == 2 for pack in PAYLOAD_PACKS)
+    assert all(
+        source.startswith("https://")
+        for technique in PAYLOAD_TECHNIQUES
+        for source in technique.source_urls
+    )
+    assert payload_pack_document()["schema_version"] == "1.0.0"
+
+
+def test_pack_selection_is_ordered_deduplicated_and_rejects_unknown_ids() -> None:
+    selected = resolve_mutators(["url-authority", "canonicalization", "url-authority"])
+    assert selected == list(dict.fromkeys(selected))
+    assert selected[0] == "scheme_confusion"
+    assert selected[-1] == "ip_encodings"
+    with pytest.raises(ValueError, match="unknown payload pack"):
+        resolve_mutators(["not-a-pack"])
+
+
+def test_browser_required_pack_needs_explicit_browser_verification() -> None:
+    with pytest.raises(ValueError, match="--browser"):
+        validate_payload_pack_selection(
+            ["whatwg-control-strip"], browser_enabled=False
+        )
+    validate_payload_pack_selection(
+        ["whatwg-control-strip"], browser_enabled=True
+    )
+
+
+def test_default_generation_excludes_experimental_mutators() -> None:
+    assert "whatwg_ascii_control_strip" in EXPERIMENTAL_MUTATORS
+    assert set(EXPERIMENTAL_MUTATORS).isdisjoint(DEFAULT_MUTATORS)
+    generated = generate(CTX, depth=1)
+    experimental = set(get_mutator("whatwg_ascii_control_strip")(CTX))
+    assert experimental.isdisjoint(generated)
+
+
+def test_whatwg_ascii_controls_are_experimental_and_differential() -> None:
+    payloads = generate_from_packs(CTX, ["whatwg-control-strip"], depth=1)
+    assert payloads[:3] == [
+        "https://trusted.com\t@evil.example/",
+        "https://trusted.com\n@evil.example/",
+        "https://trusted.com\r@evil.example/",
+    ]
+    results = [evaluate(payload, Origin("https", "trusted.com")) for payload in payloads]
+    assert all(result.crosses_site for result in results)
+    assert all(result.disagreement_score > 0 for result in results)
+
+
+def test_explicit_pack_generation_respects_candidate_cap() -> None:
+    generated = generate_from_packs(
+        CTX, ["url-authority", "canonicalization"], depth=3, max_candidates=9
+    )
+    assert len(generated) <= 9
+    assert len(generated) == len(set(generated))
+
+
+def test_whatwg_relative_path_controls_are_experimental_and_differential() -> None:
+    from redirectible.differential.browser import resolve_origin
+
+    generated = generate_from_packs(CTX, ["whatwg-control-strip"], depth=1)
+    expected = {
+        f"/\\t/\\t/{CTX.canary_host}".replace("\\t", "\t"),
+        f"//\\t/{CTX.canary_host}".replace("\\t", "\t"),
+        f"/\\n/\\n/{CTX.canary_host}".replace("\\n", "\n"),
+        f"//\\n/{CTX.canary_host}".replace("\\n", "\n"),
+    }
+    assert expected <= set(generated)
+    for payload in expected:
+        origin = resolve_origin(payload, "https://trusted.com/")
+        assert origin is not None
+        assert origin.host == CTX.canary_host
 
 
 def test_generate_enabled_filters_to_selected_class() -> None:

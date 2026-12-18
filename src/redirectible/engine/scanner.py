@@ -26,7 +26,7 @@ from .finding import ChainHop, Finding, Severity, classify_severity
 from .impact import classify_impact
 from .inject import QUERY, Injection, extra_injections
 from .probe import Fetcher, ProbeError
-from .rank import generate_ranked
+from .rank import generate_ranked, generate_ranked_from_packs
 from .verify import BrowserCheck, Tier, Verification, verify
 
 
@@ -51,6 +51,7 @@ class Candidate:
     result: DifferentialResult
     nonce: str | None  # set for canary (L4-capable) payloads
     shape_index: int | None  # index into nonce_payloads, for re-minting
+    requires_browser: bool = False
 
 
 def _sort_key(c: Candidate) -> tuple[int, int, int, str]:
@@ -113,24 +114,70 @@ def _build_candidates(
 
 
 def _candidates_for(
-    injection: Injection, trusted_base: Origin, canary_host: str,
+    injection: Injection,
+    trusted_base: Origin,
+    canary_host: str,
     canary_ip: str | None = None,
     canary_port: int | None = None,
+    payload_packs: tuple[str, ...] = (),
+    max_pack_candidates: int = 25,
 ) -> list[Candidate]:
-    """Candidates for one injection.
+    """Build nonce probes plus any explicitly selected, versioned payload pack.
 
-    A header sink reflects a *host*, not a URL, so header injections probe with
-    the bare canary host (one candidate, no nonce -> confirmed at L2, not L4).
-    Every other location consumes a URL and uses the full nonce/dangerous set.
+    Pack values are opt-in and locally generated. Browser-required packs mark
+    their candidates so an L2-only parser simulation cannot confirm them.
     """
     if injection.location == "header":
         authority = (
             f"{canary_host}:{canary_port}" if canary_port is not None else canary_host
         )
         return [Candidate(authority, evaluate(authority, trusted_base), None, None)]
-    return _build_candidates(
+
+    candidates = _build_candidates(
         trusted_base, canary_host, canary_ip=canary_ip, canary_port=canary_port
     )
+    if payload_packs:
+        from ..mutators.packs import payload_packs_require_browser
+
+        requires_browser = payload_packs_require_browser(payload_packs)
+        ranked = generate_ranked_from_packs(
+            trusted_base,
+            canary_host,
+            list(payload_packs),
+            max_candidates=max_pack_candidates,
+            include_unscored=True,
+            depth=1,
+        )
+        seen = {candidate.payload for candidate in candidates}
+        for item in ranked:
+            if item.payload in seen:
+                if requires_browser:
+                    candidates = [
+                        Candidate(
+                            candidate.payload,
+                            candidate.result,
+                            candidate.nonce,
+                            candidate.shape_index,
+                            requires_browser=True,
+                        )
+                        if candidate.payload == item.payload
+                        else candidate
+                        for candidate in candidates
+                    ]
+                continue
+            candidates.append(
+                Candidate(
+                    item.payload,
+                    item.result,
+                    None,
+                    None,
+                    requires_browser=requires_browser,
+                )
+            )
+            seen.add(item.payload)
+
+    candidates.sort(key=_sort_key)
+    return candidates
 
 
 def _chain_hops(chain: ChainResult) -> list[ChainHop]:
@@ -178,10 +225,23 @@ class Scanner:
     canary_ip: str | None = None
     browser_check: BrowserCheck | None = None
     max_hops: int = 10
+    #: Optional named payload packs. Empty preserves the legacy payload set.
+    payload_packs: tuple[str, ...] = ()
+    #: Per-injection upper bound for explicitly selected pack candidates.
+    max_pack_candidates: int = 25
     #: Targets dropped during the most recent :meth:`scan` because a transport
     #: failure made them unreachable. Overwritten by each :meth:`scan`; surfaced
     #: in the recon summary so one bad candidate is counted, not crashed on.
     unreachable: int = 0
+
+    def __post_init__(self) -> None:
+        from ..mutators.packs import validate_payload_pack_selection
+
+        validate_payload_pack_selection(
+            self.payload_packs, browser_enabled=self.browser_check is not None
+        )
+        if self.max_pack_candidates < 1:
+            raise ValueError("max_pack_candidates must be at least 1")
 
     async def _verify(self, c: Candidate, entry: str, param: str | None,
                       headers: dict[str, str] | None,
@@ -295,6 +355,8 @@ class Scanner:
             self.canary_host,
             self.canary_ip,
             canary_port,
+            self.payload_packs,
+            self.max_pack_candidates,
         )
         results = await asyncio.gather(
             *(self._verify(c, entry, param, headers, injection) for c in candidates),
@@ -309,6 +371,8 @@ class Scanner:
                 continue
             if isinstance(r, BaseException):
                 raise r
+            if c.requires_browser and not r.reached[Tier.L3_BROWSER]:
+                continue
             pairs.append((c, r))
         if not pairs:
             return []
@@ -438,7 +502,8 @@ class Scanner:
             # No nonce-bearing shape to re-mint (e.g. dangerous/header payload):
             # re-run as-is.
             v = await self._verify(candidate, entry, param, headers, injection)
-            return v.tier >= Tier.L2_CHAIN
+            required_tier = Tier.L3_BROWSER if candidate.requires_browser else Tier.L2_CHAIN
+            return v.tier >= required_tier
         nonce2 = mint_nonce()
         payload2 = nonce_payloads(
             self.canary_host,

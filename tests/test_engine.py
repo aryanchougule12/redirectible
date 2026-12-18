@@ -26,9 +26,9 @@ from redirectible.engine.canary_payload import nonce_payloads
 from redirectible.engine.chain import StopReason, resolve_chain
 from redirectible.engine.controls import baseline_control, negative_control
 from redirectible.engine.finding import Finding, Severity
-from redirectible.engine.inject import ProbeRequest
+from redirectible.engine.inject import QUERY, ProbeRequest
 from redirectible.engine.probe import AsgiFetcher, Fetcher, ProbeConfig, ProbeScheduler
-from redirectible.engine.scanner import Scanner
+from redirectible.engine.scanner import Scanner, _candidates_for
 from redirectible.engine.verify import (
     BrowserCheck,
     BrowserResult,
@@ -148,6 +148,23 @@ def _endpoint(path: str) -> LabEndpoint:
 
 VULN_PATHS = [e.path for e in MANIFEST if e.expected == "vuln"]
 SAFE_PATHS = [e.path for e in MANIFEST if e.expected == "safe"]
+
+
+def test_browser_required_pack_candidates_are_marked_for_l3() -> None:
+    candidates = _candidates_for(
+        QUERY,
+        TRUSTED_BASE,
+        CANARY_HOST,
+        payload_packs=("whatwg-control-strip",),
+    )
+    research_candidates = [
+        candidate
+        for candidate in candidates
+        if CANARY_HOST in candidate.payload
+        and ("\t" in candidate.payload or "\n" in candidate.payload)
+    ]
+    assert research_candidates
+    assert all(candidate.requires_browser for candidate in research_candidates)
 
 
 # --- every vulnerable endpoint fires at its expected tier -------------------

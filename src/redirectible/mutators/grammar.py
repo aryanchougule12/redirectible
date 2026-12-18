@@ -166,6 +166,53 @@ def dangerous_scheme(ctx: MutationContext) -> list[str]:
     ]
 
 
+# Keep the scanner's existing default set stable. Research-only mutators are
+# registered below but are enabled only through an explicit versioned pack.
+DEFAULT_MUTATORS: tuple[str, ...] = tuple(_REGISTRY)
+
+
+@mutator("whatwg_ascii_control_strip")
+def whatwg_ascii_control_strip(ctx: MutationContext) -> list[str]:
+    """Raw ASCII tab/LF/CR parser differentials observed in browser URL parsing.
+
+    WHATWG browsers remove these characters during URL preprocessing. Some
+    application validators inspect the unmodified string. This family is
+    experimental and excluded from the default mutator set until an endpoint
+    demonstrates that its request/response path preserves the characters.
+    """
+    scheme = ctx.trusted_scheme
+    trusted, canary = ctx.trusted_host, ctx.canary_host
+    return [
+        f"{scheme}://{trusted}\t@{canary}/",
+        f"{scheme}://{trusted}\n@{canary}/",
+        f"{scheme}://{trusted}\r@{canary}/",
+    ]
+
+
+@mutator("whatwg_relative_authority_strip")
+def whatwg_relative_authority_strip(ctx: MutationContext) -> list[str]:
+    """Relative-path forms whose embedded controls disappear in browser URL parsing.
+
+    These model the relative redirect patterns documented in Jenkins
+    CVE-2026-53437 and the CTFd open-redirect advisory. The caller's server
+    framework must preserve the decoded controls into the Location value for
+    the differential to be exploitable.
+    """
+    host = ctx.canary_host
+    return [
+        f"/\\t/\\t/{host}".replace("\\t", "\t"),
+        f"//\\t/{host}".replace("\\t", "\t"),
+        f"/\\n/\\n/{host}".replace("\\n", "\n"),
+        f"//\\n/{host}".replace("\\n", "\n"),
+    ]
+
+
+EXPERIMENTAL_MUTATORS: tuple[str, ...] = (
+    "whatwg_ascii_control_strip",
+    "whatwg_relative_authority_strip",
+)
+
+
 def _ip_forms(ip: str) -> list[str]:
     """Decimal dword, per-octet octal and hex, hex dword, and IPv6-mapped forms."""
     octets = [int(p) for p in ip.split(".")]
@@ -253,6 +300,6 @@ def generate(
     max_candidates: int = 500,
 ) -> list[str]:
     """Generate a deduplicated candidate list from the enabled mutator classes."""
-    names = list(_REGISTRY) if enabled is None else [n for n in enabled if n in _REGISTRY]
+    names = list(DEFAULT_MUTATORS) if enabled is None else [n for n in enabled if n in _REGISTRY]
     base_mutators = [_REGISTRY[n] for n in names]
     return compose(ctx, base_mutators, depth=depth, max_candidates=max_candidates)

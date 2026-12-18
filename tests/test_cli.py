@@ -65,6 +65,67 @@ def test_cli_scope_is_exact_by_default_and_subdomains_are_opt_in() -> None:
     assert expanded.allows("https://api.example.com/")
 
 
+def test_payload_packs_cli_lists_versioned_techniques(runner: CliRunner) -> None:
+    res = runner.invoke(cli.app, ["payload-packs"])
+    assert res.exit_code == 0, res.stdout
+    assert "url-authority v1.0.0 [stable]" in res.stdout
+    assert "whatwg-control-strip v0.1.0 [experimental]" in res.stdout
+    assert "L3_BROWSER" in res.stdout
+    assert "tests/test_mutators.py" in res.stdout
+
+
+def test_payload_packs_cli_json_is_machine_readable(runner: CliRunner) -> None:
+    import json
+
+    res = runner.invoke(cli.app, ["payload-packs", "--json"])
+    assert res.exit_code == 0, res.stdout
+    document = json.loads(res.stdout)
+    assert document["schema_version"] == "1.0.0"
+    assert any(pack["id"] == "canonicalization" for pack in document["packs"])
+    experimental = next(
+        pack for pack in document["packs"] if pack["id"] == "whatwg-control-strip"
+    )
+    assert experimental["status"] == "experimental"
+    assert all(
+        source.startswith("https://")
+        for technique in document["techniques"]
+        for source in technique["source_urls"]
+    )
+
+
+def test_browser_required_payload_pack_is_rejected_before_network(
+    runner: CliRunner, lab_target: _CountingTarget
+) -> None:
+    res = runner.invoke(
+        cli.app,
+        [
+            "scan", LAB_URL, "--param", "next", "--authorized",
+            "--payload-pack", "whatwg-control-strip",
+        ],
+    )
+    assert res.exit_code == 2
+    # Rich/Typer formats parameter errors differently across versions.
+    # The invariant is that validation refuses before network setup.
+    assert lab_target.built == 0
+
+
+def test_stable_payload_pack_can_be_opted_into_without_browser(
+    runner: CliRunner, lab_target: _CountingTarget, tmp_path: Path
+) -> None:
+    out = tmp_path / "pack-report"
+    res = runner.invoke(
+        cli.app,
+        [
+            "scan", LAB_URL, "--param", "next", "--trusted-base", TRUSTED,
+            "--authorized", "--rate", "0", "--payload-pack", "url-authority",
+            "--pack-max", "1", "--out", str(out),
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    assert lab_target.built == 1
+    assert (out / "findings.json").is_file()
+
+
 def test_version(runner: CliRunner) -> None:
     from importlib.metadata import version as _v
 
