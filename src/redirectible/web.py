@@ -739,7 +739,7 @@ _INDEX_HTML = """<!DOCTYPE html>
     <div class="inventory-wrap">
       <table><thead><tr>
         <th>Referenced URL</th><th>Parent page</th><th>Depth</th><th>Reference type</th>
-        <th>Scope</th><th>Crawl decision</th><th>Reason</th>
+        <th>Scope</th><th>Candidate shape</th><th>Crawl decision</th><th>Reason</th>
       </tr></thead><tbody id="reference-rows"></tbody></table>
     </div>
     <div class="muted">A reference is an observed link, not proof that the destination
@@ -1387,6 +1387,7 @@ function renderReferenceTable() {
       "<td>" + esc(row.url) + "</td><td>" + esc(row.parentUrl || "—") + "</td>" +
       "<td>" + esc(row.depth) + "</td><td>" + esc(row.referenceType) + "</td>" +
       "<td>" + esc(row.scopeStatus) + "</td>" +
+      "<td>" + esc(node ? node.candidateStatus : "pending") + "</td>" +
       "<td><span class=\"status-pill\">" +
       esc(node ? node.crawlStatus : "referenced") + "</span></td>" +
       "<td>" + esc(node ? node.crawlReason : "") + "</td>";
