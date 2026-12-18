@@ -379,8 +379,10 @@ The dashboard's **Crawl graph** is a navigable canvas, not a fixed diagram:
   assets remain visible as references but do not enter the page-crawl queue.
 - **Crawl inventory** shows the later decisions and outcomes: scope, robots,
   URL/depth budget, HTTP status, content type, expansion, candidate
-  classification, and scan status. The graph distinguishes discovered from
-  fetched and expanded URLs.
+  classification, and scan status. Each reference is also classified locally
+  for redirect-like parameter shapes; this is informational only and never
+  authorizes a request. The graph distinguishes discovered from fetched and
+  expanded URLs.
 - Scope and robots decisions remain enforced. A robots-blocked or off-scope
   reference is visible for diagnosis but is never fetched by the crawler. The
   reference stream has a separate bounded cap of 100,000 parent→URL edges;
