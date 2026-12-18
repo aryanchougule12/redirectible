@@ -60,9 +60,12 @@ def _css_urls(value: str) -> list[str]:
 
 def extract_inline_urls(text: str, max_urls: int = 1000) -> list[str]:
     """Extract a bounded set of URL-shaped quoted literals from inline JS/JSON."""
-    return _clean(
-        [match.group(1) for match in _INLINE_URL.finditer(text)]
-    )[:max_urls]
+    found: list[str] = []
+    for match in _INLINE_URL.finditer(text):
+        found.append(match.group(1))
+        if len(found) >= max_urls:
+            break
+    return _clean(found)
 
 
 def extract_json_links(text: str, max_links: int = 1000) -> list[str]:
