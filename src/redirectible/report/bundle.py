@@ -82,6 +82,7 @@ def _request_http(finding: Finding) -> str:
             body_text = "[binary request body saved as request-body.bin]"
     return "\r\n".join(lines) + "\r\n\r\n" + body_text
 
+
 def _response_http(finding: Finding) -> str:
     if not finding.chain:
         return "HTTP/1.1 000 (no response recorded)\r\n\r\n"
