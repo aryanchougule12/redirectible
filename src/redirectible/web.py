@@ -226,6 +226,7 @@ def stat_frame(stat: Stat) -> dict[str, Any]:
             "scan_status": stat.scan_status,
             "param": stat.param,
             "priority": stat.priority,
+            "family": stat.family,
             "synthetic": stat.synthetic,
         }
     return {
@@ -850,8 +851,8 @@ _INDEX_HTML = r"""<!DOCTYPE html>
     </div>
     <div class="inventory-wrap">
       <table><thead><tr>
-        <th>URL</th><th>Parameter</th><th>Source</th><th>Priority</th>
-        <th>Candidate</th><th>Scan</th><th>Finding</th>
+        <th>URL</th><th>Parameter</th><th>Family</th><th>Source</th>
+        <th>Priority</th><th>Candidate</th><th>Scan</th><th>Finding</th>
       </tr></thead><tbody id="candidate-rows"></tbody></table>
     </div>
     <div id="candidate-detail">
@@ -1215,12 +1216,14 @@ function upsertCandidate(fr) {
   if (!fr.url) return;
   const key = candidateKey(fr.url, fr.param);
   const row = candidateRows.get(key) || {
-    url: fr.url, param: fr.param || "", source: fr.source || "", priority: "",
-    synthetic: false, candidateStatus: "queued", scanStatus: "not_started",
+    url: fr.url, param: fr.param || "", source: fr.source || "",
+    priority: "", family: "", synthetic: false,
+    candidateStatus: "queued", scanStatus: "not_started",
     findingStatus: "none", findingCount: 0, reason: "", lastUpdated: 0
   };
   if (fr.source) row.source = fr.source;
   if (fr.priority) row.priority = fr.priority;
+  if (fr.family) row.family = fr.family;
   if (fr.candidate_status) row.candidateStatus = fr.candidate_status;
   if (fr.scan_status) row.scanStatus = fr.scan_status;
   if (fr.reason) row.reason = fr.reason;
@@ -1248,7 +1251,7 @@ function renderCandidates() {
   const filter = $("candidate-status-filter").value;
   const matched = all.filter(row => {
     const fields = [
-      row.url, row.param, row.source, row.priority,
+      row.url, row.param, row.source, row.priority, row.family,
       row.candidateStatus, row.scanStatus, row.findingStatus, row.reason
     ];
     const text = fields.join(" ").toLowerCase();
@@ -1275,6 +1278,7 @@ function renderCandidates() {
       row.findingStatus === "unconfirmed" ? "observed · unconfirmed" : "—";
     tr.innerHTML =
       "<td>" + esc(row.url) + "</td><td>" + esc(param) + tag + "</td>" +
+      "<td>" + esc(row.family || "unknown") + "</td>" +
       "<td>" + esc(row.source || "unknown") + "</td>" +
       "<td>" + esc(row.priority || "—") + "</td>" +
       '<td><span class="status-pill">' + esc(row.candidateStatus) + "</span></td>" +
@@ -1298,6 +1302,7 @@ function selectCandidate(row) {
     "URL: " + row.url,
     "Parameter: " + (row.param || "(endpoint / no parameter)"),
     "Source: " + (row.source || "unknown"),
+    "Family: " + (row.family || "unknown"),
     "Priority: " + (row.priority || "unknown"),
     "Candidate: " + row.candidateStatus,
     "Scan: " + row.scanStatus,

@@ -54,6 +54,7 @@ from ..discovery.filter import (
     rank_candidates,
     url_template,
 )
+from ..discovery.param_wordlist import parameter_family
 from ..discovery.synth import FuzzConfig, endpoint_synth_candidates
 from ..discovery.url_source import SourceError, UrlSource
 from .concurrency import SeenSet
@@ -127,6 +128,7 @@ class Stat:
     scan_status: str = ""
     param: str = ""
     priority: str = ""
+    family: str = ""
     synthetic: bool = False
 
 
@@ -499,6 +501,7 @@ async def run_hunt_stream(
                 ),
                 param=cand.param or "",
                 priority=cand.priority.label,
+                family=parameter_family(cand.param),
                 synthetic=cand.synthetic,
             )
         )
@@ -548,6 +551,7 @@ async def run_hunt_stream(
                             reason="max_candidates_reached",
                             param=name,
                             priority=priority.label,
+                            family=parameter_family(name),
                         )
                     )
                     continue
