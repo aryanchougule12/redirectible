@@ -274,7 +274,7 @@ async def test_l4_is_not_claimed_without_browser_originated_canary_hit() -> None
 
 
 async def test_l3_browser_check_skips_without_chromium() -> None:
-    result = await browser_check("https://example.com")
+    result = await browser_check(ProbeRequest(url="https://example.com"))
     if result.outcome is L3Outcome.PASSED:
         pytest.skip("a real Chromium is installed; live navigation covered elsewhere")
     assert result.outcome is L3Outcome.SKIPPED
