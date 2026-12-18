@@ -208,7 +208,7 @@ def stat_frame(stat: Stat) -> dict[str, Any]:
         }
     if stat.kind == "scope":
         return {"type": "scope", "scope": stat.scope}
-    if stat.kind in {"reference", "crawl", "classification", "scan"}:
+    if stat.kind in {"reference", "crawl", "classification", "candidate", "scan"}:
         return {
             "type": stat.kind,
             "url": stat.url,
@@ -225,6 +225,8 @@ def stat_frame(stat: Stat) -> dict[str, Any]:
             "candidate_status": stat.candidate_status,
             "scan_status": stat.scan_status,
             "param": stat.param,
+            "priority": stat.priority,
+            "synthetic": stat.synthetic,
         }
     return {
         "type": "funnel",
@@ -618,7 +620,20 @@ _INDEX_HTML = r"""<!DOCTYPE html>
   .inventory-wrap tbody tr:hover { background: #141b26; }
   .status-pill { display: inline-block; border-radius: 3px; padding: 1px 5px;
                  background: #182434; color: #9fc8eb; font-size: 10px; }
+  .candidate-summary { display: grid; grid-template-columns: repeat(6, minmax(90px, 1fr));
+                       gap: 7px; margin: 8px 0; }
+  .candidate-metric { border: 1px solid #263040; border-radius: 5px; padding: 7px 9px;
+                      background: #0b0f15; }
+  .candidate-metric strong { display: block; color: #dceeff; font-size: 18px; }
+  .candidate-metric span { color: #78889e; font-size: 10px; text-transform: uppercase; }
+  #candidate-status-filter { background: #0b0e13; color: #d6deeb; border: 1px solid #263040;
+                             border-radius: 4px; padding: 5px 7px; font: inherit; }
+  #candidate-detail { white-space: pre-wrap; overflow-wrap: anywhere; color: #b9c7da;
+                      font-size: 11px; border: 1px solid #263040; border-radius: 5px;
+                      padding: 8px; margin-top: 8px; max-height: 120px; overflow: auto; }
   @media (max-width: 900px) {
+    .candidate-summary { grid-template-columns: repeat(3, minmax(90px, 1fr)); }
+  }
     #graph-meta { grid-template-columns: 1fr; }
     #graph-stage { height: 58vh; }
   }
@@ -729,6 +744,7 @@ _INDEX_HTML = r"""<!DOCTYPE html>
     <button type="button" class="workspace-tab active" data-view="graph">Crawl graph</button>
     <button type="button" class="workspace-tab" data-view="references">Reference inventory</button>
     <button type="button" class="workspace-tab" data-view="crawl">Crawl inventory</button>
+    <button type="button" class="workspace-tab" data-view="candidates">Candidate inventory</button>
   </div>
   <div id="view-graph" class="workspace-view active">
     <div id="graph-toolbar">
@@ -797,6 +813,37 @@ _INDEX_HTML = r"""<!DOCTYPE html>
       </tr></thead><tbody id="crawl-rows"></tbody></table>
     </div>
   </div>
+  <div id="view-candidates" class="workspace-view">
+    <div class="candidate-summary">
+      <div class="candidate-metric"><strong id="candidate-total">0</strong><span>Admitted</span></div>
+      <div class="candidate-metric"><strong id="candidate-queued">0</strong><span>Queued</span></div>
+      <div class="candidate-metric"><strong id="candidate-scanning">0</strong><span>Scanning</span></div>
+      <div class="candidate-metric"><strong id="candidate-completed">0</strong><span>Completed</span></div>
+      <div class="candidate-metric"><strong id="candidate-confirmed">0</strong><span>Confirmed</span></div>
+      <div class="candidate-metric"><strong id="candidate-limited">0</strong><span>Limit reached</span></div>
+    </div>
+    <div class="inventory-toolbar">
+      <input type="text" id="candidate-search" placeholder="Filter URL, parameter, source or reason…" />
+      <select id="candidate-status-filter">
+        <option value="all">All statuses</option>
+        <option value="queued">Queued</option>
+        <option value="scanning">Scanning</option>
+        <option value="completed">Completed</option>
+        <option value="unreachable">Unreachable</option>
+        <option value="confirmed">Confirmed</option>
+        <option value="limit_reached">Limit reached</option>
+      </select>
+      <span id="candidate-count" class="muted">0 candidates</span>
+    </div>
+    <div class="inventory-wrap">
+      <table><thead><tr>
+        <th>URL</th><th>Parameter</th><th>Source</th><th>Priority</th>
+        <th>Candidate</th><th>Scan</th><th>Finding</th>
+      </tr></thead><tbody id="candidate-rows"></tbody></table>
+    </div>
+    <div id="candidate-detail">Select a candidate to inspect its graph node and any matching finding evidence.</div>
+    <div class="muted">Each row is one URL + parameter pair. Only candidates admitted to the scan queue are counted as admitted; reference-only matches and out-of-scope URLs are excluded.</div>
+  </div>
 </section>
 <script>
 const SOURCES = __SOURCE_KEYS__;
@@ -831,6 +878,8 @@ const graphGroups = new Map();
 const graphGroupEdges = new Map();
 const graphSpatialBuckets = new Map();
 const graphReferences = [];
+const candidateRows = new Map();
+const CANDIDATE_DISPLAY_CAP = 500;
 let inventoryTimer = 0;
 const GRAPH_NODE_CAP = 100000;
 const GRAPH_EDGE_CAP = 100000;
@@ -922,6 +971,10 @@ function validateStart(form) {
 function resetLive() {
   findings = []; $("findings").innerHTML = ""; $("log").textContent = "";
   $("detail").textContent = "Select a finding to see its evidence.";
+  candidateRows.clear();
+  renderCandidates();
+  $("candidate-detail").textContent =
+    "Select a candidate to inspect its graph node and any matching finding evidence.";
   $("sources_live").innerHTML = '<span class="k">sources:</span> (waiting)';
   urlTotal = 0; $("urls").innerHTML = ""; $("urls-count").textContent = "0";
   resetCrawlGraph();
@@ -1137,6 +1190,96 @@ function onCrawlFrame(fr) {
   updateSelectedDetails();
   scheduleGraphDraw();
 }
+function candidateKey(url, param) {
+  return JSON.stringify([url || "", param || ""]);
+}
+function upsertCandidate(fr) {
+  if (!fr.url) return;
+  const key = candidateKey(fr.url, fr.param);
+  const row = candidateRows.get(key) || {
+    url: fr.url, param: fr.param || "", source: fr.source || "", priority: "",
+    synthetic: false, candidateStatus: "queued", scanStatus: "not_started",
+    findingStatus: "none", findingCount: 0, reason: "", lastUpdated: 0
+  };
+  if (fr.source) row.source = fr.source;
+  if (fr.priority) row.priority = fr.priority;
+  if (fr.candidate_status) row.candidateStatus = fr.candidate_status;
+  if (fr.scan_status) row.scanStatus = fr.scan_status;
+  if (fr.reason) row.reason = fr.reason;
+  if (fr.synthetic) row.synthetic = true;
+  row.lastUpdated = performance.now();
+  candidateRows.set(key, row);
+  renderCandidates();
+}
+function renderCandidates() {
+  const all = Array.from(candidateRows.values());
+  const admitted = all.filter(row => row.candidateStatus !== "limit_reached");
+  $("candidate-total").textContent = String(admitted.length);
+  $("candidate-queued").textContent = String(admitted.filter(row => row.scanStatus === "not_started").length);
+  $("candidate-scanning").textContent = String(all.filter(row => row.scanStatus === "scanning").length);
+  $("candidate-completed").textContent = String(all.filter(row => row.scanStatus === "completed").length);
+  $("candidate-confirmed").textContent = String(all.filter(row => row.findingStatus === "confirmed").length);
+  $("candidate-limited").textContent = String(all.filter(row => row.candidateStatus === "limit_reached").length);
+
+  const query = $("candidate-search").value.trim().toLowerCase();
+  const filter = $("candidate-status-filter").value;
+  const matched = all.filter(row => {
+    const text = [row.url, row.param, row.source, row.priority, row.candidateStatus,
+      row.scanStatus, row.findingStatus, row.reason].join(" ").toLowerCase();
+    const statusMatch = filter === "all" ||
+      (filter === "confirmed" ? row.findingStatus === "confirmed" :
+       filter === "scanning" ? row.scanStatus === "scanning" :
+       filter === "completed" ? row.scanStatus === "completed" :
+       filter === "unreachable" ? row.scanStatus === "unreachable" :
+       filter === "queued" ? row.scanStatus === "not_started" && row.candidateStatus !== "limit_reached" :
+       row.candidateStatus === filter);
+    return statusMatch && (!query || text.includes(query));
+  }).sort((a, b) => b.lastUpdated - a.lastUpdated);
+  $("candidate-count").textContent = matched.length + " candidates" +
+    (matched.length > CANDIDATE_DISPLAY_CAP ? " · showing latest " + CANDIDATE_DISPLAY_CAP : "");
+  const body = $("candidate-rows");
+  body.innerHTML = "";
+  for (const row of matched.slice(0, CANDIDATE_DISPLAY_CAP)) {
+    const tr = document.createElement("tr");
+    const tag = row.synthetic ? ' <span class="inj">injected</span>' : "";
+    const param = row.param || "(endpoint / no parameter)";
+    const finding = row.findingStatus === "confirmed" ? "confirmed" :
+      row.findingStatus === "unconfirmed" ? "observed · unconfirmed" : "—";
+    tr.innerHTML =
+      "<td>" + esc(row.url) + "</td><td>" + esc(param) + tag + "</td>" +
+      "<td>" + esc(row.source || "unknown") + "</td>" +
+      "<td>" + esc(row.priority || "—") + "</td>" +
+      '<td><span class="status-pill">' + esc(row.candidateStatus) + "</span></td>" +
+      '<td><span class="status-pill">' + esc(row.scanStatus) + "</span></td>" +
+      "<td>" + esc(finding) + "</td>";
+    tr.addEventListener("click", () => selectCandidate(row));
+    body.appendChild(tr);
+  }
+}
+function selectCandidate(row) {
+  const node = graphNodes.get(row.url);
+  if (node) {
+    activateWorkspaceTab("graph");
+    selectGraphNode(node, true);
+  }
+  const matching = findings.filter(item => item && item.target === row.url && item.param === row.param);
+  const latest = matching[matching.length - 1];
+  const lines = [
+    "URL: " + row.url,
+    "Parameter: " + (row.param || "(endpoint / no parameter)"),
+    "Source: " + (row.source || "unknown"),
+    "Priority: " + (row.priority || "unknown"),
+    "Candidate: " + row.candidateStatus,
+    "Scan: " + row.scanStatus,
+    "Finding: " + row.findingStatus,
+    "Reason: " + (row.reason || "—")
+  ];
+  $("candidate-detail").textContent = lines.join("\\n");
+  if (latest) showDetail(latest);
+}
+function onCandidateFrame(fr) {
+  upsertCandidate(fr);
+}
 function onClassificationFrame(fr) {
   const node = ensureGraphNode(fr.url, null, "");
   if (!node) return;
@@ -1149,10 +1292,16 @@ function onClassificationFrame(fr) {
 }
 function onScanFrame(fr) {
   const node = ensureGraphNode(fr.url, null, "");
-  if (!node) return;
-  node.scanStatus = fr.scan_status || "unknown";
-  if (fr.param) node.param = fr.param;
-  if (fr.reason) node.scanReason = fr.reason;
+  if (node) {
+    node.scanStatus = fr.scan_status || "unknown";
+    if (fr.param) node.param = fr.param;
+    if (fr.reason) node.scanReason = fr.reason;
+  }
+  upsertCandidate({
+    url: fr.url, param: fr.param || "", source: fr.source || "",
+    scan_status: fr.scan_status || "unknown", reason: fr.reason || "",
+    synthetic: Boolean(fr.synthetic)
+  });
   scheduleInventoryRender();
   updateSelectedDetails();
   scheduleGraphDraw();
@@ -1529,6 +1678,7 @@ function activateWorkspaceTab(name) {
   if (name === "graph") scheduleGraphDraw();
   else if (name === "references") renderReferenceTable();
   else if (name === "crawl") renderCrawlTable();
+  else if (name === "candidates") renderCandidates();
 }
 function scheduleInventoryRender() {
   if (inventoryTimer) return;
@@ -1653,6 +1803,8 @@ function resetCrawlGraph() {
   $("reference-rows").innerHTML = ""; $("crawl-rows").innerHTML = "";
   $("reference-count").textContent = "0 references";
   $("crawl-count").textContent = "0 URLs";
+  $("candidate-search").value = "";
+  $("candidate-status-filter").value = "all";
   $("graph-model").textContent =
     "Depth is hop distance from the seed. Shared URLs are represented by one node " +
     "with multiple parent edges. References are recorded before crawl authorization.";
@@ -1683,6 +1835,14 @@ function renderStats() {
 }
 function addFinding(fr) {
   findings[fr.index] = fr;
+  const candidate = candidateRows.get(candidateKey(fr.target, fr.param));
+  if (candidate) {
+    candidate.findingCount++;
+    if (fr.confirmed) candidate.findingStatus = "confirmed";
+    else if (candidate.findingStatus !== "confirmed") candidate.findingStatus = "unconfirmed";
+    candidate.lastUpdated = performance.now();
+    renderCandidates();
+  }
   if (fr.confirmed) confirmedCount++;
   const tr = document.createElement("tr");
   const tag = fr.synthetic ? ' <span class="inj">injected</span>' : "";
@@ -1730,6 +1890,7 @@ function onFrame(fr) {
   else if (fr.type === "reference") { onReferenceFrame(fr); }
   else if (fr.type === "crawl") { onCrawlFrame(fr); }
   else if (fr.type === "classification") { onClassificationFrame(fr); }
+  else if (fr.type === "candidate") { onCandidateFrame(fr); }
   else if (fr.type === "scan") { onScanFrame(fr); }
   else if (fr.type === "offscope") { addOffscope(fr); }
   else if (fr.type === "scope") {
@@ -1870,6 +2031,8 @@ $("offscope-filter").addEventListener("input", () => {
   offscopeFilter = $("offscope-filter").value.trim().toLowerCase();
   renderOffscope();
 });
+$("candidate-search").addEventListener("input", renderCandidates);
+$("candidate-status-filter").addEventListener("change", renderCandidates);
 $("client-status").textContent = "client: ready";
 </script>
 </body>
