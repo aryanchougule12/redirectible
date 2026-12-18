@@ -126,6 +126,30 @@ def test_stable_payload_pack_can_be_opted_into_without_browser(
     assert (out / "findings.json").is_file()
 
 
+
+def test_research_sources_cli_lists_provenance_and_unvalidated_ideas(
+    runner: CliRunner,
+) -> None:
+    res = runner.invoke(cli.app, ["research-sources"])
+    assert res.exit_code == 0, res.output
+    assert "CVE-2026-53437" in res.output
+    assert "bugbounty-aggregator" in res.output
+    assert "research_only" in res.output
+
+
+def test_research_sources_cli_json_is_machine_readable(runner: CliRunner) -> None:
+    import json
+
+    res = runner.invoke(cli.app, ["research-sources", "--json"])
+    assert res.exit_code == 0, res.output
+    document = json.loads(res.stdout)
+    assert document["schema_version"] == "1.0.0"
+    assert len(document["sources"]) >= 20
+    assert any(
+        source["id"] == "authlib-cve-2026-41479"
+        for source in document["sources"]
+    )
+
 def test_version(runner: CliRunner) -> None:
     from importlib.metadata import version as _v
 

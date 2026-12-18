@@ -1147,6 +1147,53 @@ def payload_packs(
         typer.echo("")
 
 
+@app.command("research-sources")
+def research_sources(
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Emit the complete research catalogue as JSON.")
+    ] = False,
+) -> None:
+    """List curated public research, advisories, bug-bounty reports and lab gaps.
+
+    This command reads version-controlled metadata only. It does not scrape the
+    internet or generate/send probes.
+    """
+    import json
+
+    from .research.catalogue import (
+        RESEARCH_SOURCES,
+        RESEARCH_TECHNIQUES,
+        research_catalogue_document,
+        validate_research_catalogue,
+    )
+
+    validate_research_catalogue()
+    if as_json:
+        typer.echo(json.dumps(research_catalogue_document(), indent=2, ensure_ascii=False))
+        return
+
+    typer.echo(
+        f"Research catalogue v1.0.0 · {len(RESEARCH_SOURCES)} sources · "
+        f"{len(RESEARCH_TECHNIQUES)} techniques"
+    )
+    for source in RESEARCH_SOURCES:
+        published = source.published_date or "date not specified"
+        cves = f" [{', '.join(source.cve_ids)}]" if source.cve_ids else ""
+        typer.echo(f"{source.id} · {source.evidence_grade} · {published}{cves}")
+        typer.echo(f"  {source.title} — {source.publisher}")
+        typer.echo(f"  {source.url}")
+        typer.echo(f"  {source.summary}")
+        if source.caveat:
+            typer.echo(f"  NOTE: {source.caveat}")
+
+    typer.echo("\nResearch-derived techniques")
+    for technique in RESEARCH_TECHNIQUES:
+        mutator = f" · mutator={technique.mutator}" if technique.mutator else ""
+        typer.echo(f"{technique.id} · {technique.state}{mutator}")
+        typer.echo(f"  {technique.summary}")
+        typer.echo(f"  validation: {technique.required_validation}")
+
+
 @app.command()
 def version() -> None:
     """Print the installed version."""
