@@ -22,6 +22,10 @@ def playwright_available() -> bool:
 
 
 _SENSITIVE_HEADER_MARKERS = (
+    "host",
+    "content-length",
+    "connection",
+    "transfer-encoding",
     "authorization",
     "cookie",
     "token",
@@ -30,6 +34,11 @@ _SENSITIVE_HEADER_MARKERS = (
     "api-key",
     "apikey",
     "credential",
+)
+
+
+_NETWORK_MANAGED_HEADERS = frozenset(
+    {"host", "content-length", "connection", "transfer-encoding"}
 )
 
 
@@ -48,8 +57,9 @@ async def browser_check(
 
     Playwright carries route header overrides across redirects. To prevent
     credentials from leaking to the off-site destination, probes containing
-    authentication/session headers are explicitly skipped at L3 rather than
-    replaying those headers across origins.
+    authentication/session headers are explicitly skipped at L3. Network-owned
+    headers are also excluded from overrides because the browser must generate
+    them for its own navigation.
     """
     if _has_sensitive_headers(request.headers):
         return BrowserResult(
@@ -91,7 +101,9 @@ async def browser_check(
                         route_parts.port,
                     )
                     merged_headers = {
-                        key.lower(): value for key, value in route_request.headers.items()
+                        key.lower(): value
+                        for key, value in route_request.headers.items()
+                        if key.lower() not in _NETWORK_MANAGED_HEADERS
                     }
                     if first_request:
                         first_request = False
