@@ -183,7 +183,7 @@ class CrawlSource:
             raw_links = extract_navigation_links(body)
         elif not content_type:
             sample = body.lstrip()[:64].lower()
-            if sample.startswith(("<!doctype html", "<html", "<head", "<body", "<a ", "<form")):
+            if sample.startswith("<"):
                 raw_links = extract_navigation_links(body)
             elif sample.startswith(("{", "[")):
                 raw_links = extract_json_links(body)
