@@ -222,6 +222,38 @@ async def test_end_to_end_l3_and_l4() -> None:
     assert v.canary_seen is True
 
 
+async def test_browser_verification_receives_post_body_and_headers() -> None:
+    from urllib.parse import urlencode
+
+    from redirectible.engine.inject import Injection
+
+    e = _endpoint("/vuln/post_redirect")
+    nonce = mint_nonce()
+    payload = nonce_payloads(CANARY_HOST, nonce, "trusted.com")[0]
+    captured: list[ProbeRequest] = []
+
+    async def capture_request(request: ProbeRequest) -> BrowserResult:
+        captured.append(request)
+        return BrowserResult(L3Outcome.PASSED, final_host=CANARY_HOST)
+
+    request_headers = {"x-test-session": "session-marker"}
+    await verify(
+        _lab_fetcher(),
+        _entry(e),
+        e.param,
+        payload,
+        CANARY_HOST,
+        browser_check=capture_request,
+        headers=request_headers,
+        injection=Injection(location="body_form", method="POST"),
+    )
+    assert len(captured) == 1
+    assert captured[0].method == "POST"
+    assert captured[0].headers["content-type"] == "application/x-www-form-urlencoded"
+    assert captured[0].headers["x-test-session"] == "session-marker"
+    assert captured[0].body == urlencode({e.param: payload}).encode()
+
+
 async def test_l4_is_not_claimed_without_browser_originated_canary_hit() -> None:
     e = _endpoint("/vuln/sink_location")
     nonce = mint_nonce()
