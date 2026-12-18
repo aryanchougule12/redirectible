@@ -61,7 +61,6 @@ async def test_browser_check_replays_method_headers_and_body(monkeypatch: Any) -
             return None
 
     package = ModuleType("playwright")
-    package.__path__ = []  # type: ignore[attr-defined]
     api = ModuleType("playwright.async_api")
     api.async_playwright = FakePlaywrightManager  # type: ignore[attr-defined]
     package.async_api = api  # type: ignore[attr-defined]
