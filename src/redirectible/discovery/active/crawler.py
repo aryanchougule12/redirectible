@@ -11,7 +11,7 @@ from urllib.robotparser import RobotFileParser
 from ...engine.probe import Fetcher, ProbeError
 from ...engine.scope import ScopeView
 from ._html import extract_json_links, extract_navigation_links
-from .render import PageRenderer, RequestPolicy, render_links
+from .render import PageRenderer, render_links
 
 _USER_AGENT = "redirectible/0.1"
 _ACCEPT = "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.1"
