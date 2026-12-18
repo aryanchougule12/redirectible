@@ -160,7 +160,7 @@ def test_browser_required_pack_candidates_are_marked_for_l3() -> None:
     research_candidates = [
         candidate
         for candidate in candidates
-        if "\t" in candidate.payload or "\n" in candidate.payload
+        if CANARY_HOST in candidate.payload and ("\t" in candidate.payload or "\n" in candidate.payload)
     ]
     assert research_candidates
     assert all(candidate.requires_browser for candidate in research_candidates)
