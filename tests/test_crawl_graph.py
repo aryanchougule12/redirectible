@@ -11,6 +11,7 @@ from redirectible.discovery.active._html import (
     extract_resource_references,
 )
 from redirectible.discovery.active.crawler import CrawlEvent, CrawlSource
+from redirectible.discovery.filter import qualifying_params
 from redirectible.engine.finding import Finding
 from redirectible.engine.pipeline import Stat, run_hunt_stream
 from redirectible.engine.scope import Scope, ScopedFetcher
@@ -67,8 +68,6 @@ def test_html_extraction_preserves_navigation_and_resource_provenance() -> None:
             "anchor",
         )
     ]
-    from redirectible.discovery.filter import qualifying_params
-
     assert [name for name, _priority in qualifying_params(navigation[0][0])] == ["ptrt"]
     assert ("https://cdn.example.com/logo.png", "image_src") in resources
     assert ("https://static.example.com/app.js", "script_src") in resources
