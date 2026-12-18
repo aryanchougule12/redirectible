@@ -30,7 +30,7 @@ from redirectible.discovery.active.sitemap import _parse_sitemap
 from redirectible.engine.browser_verify import playwright_available
 from redirectible.engine.concurrency import HostRateLimiter, RateLimitedFetcher
 from redirectible.engine.probe import AsgiFetcher, Fetcher
-from redirectible.engine.scope import Scope
+from redirectible.engine.scope import Scope, ScopeView
 from redirectible.lab.app import SPA_RENDERED_LINK, create_app
 
 
@@ -429,7 +429,7 @@ async def test_crawler_exact_host_does_not_follow_subdomain() -> None:
 async def test_crawler_render_finds_js_injected_links() -> None:
     # /pages/spa builds its one link in script: the static extractor sees none,
     # but a rendering crawler surfaces it (fake renderer, offline).
-    async def fake_render(url: str, _scope: Scope) -> list[str] | None:
+    async def fake_render(url: str, _scope: ScopeView) -> list[str] | None:
         return [SPA_RENDERED_LINK] if url.endswith("/pages/spa") else []
 
     static = _lab_fetcher()
@@ -446,7 +446,7 @@ async def test_crawler_render_finds_js_injected_links() -> None:
 async def test_crawler_render_degrades_cleanly_without_browser() -> None:
     # A renderer that reports no browser (None): the crawl falls back to static,
     # flags the degrade, and never crashes.
-    async def no_browser(url: str, _scope: Scope) -> list[str] | None:
+    async def no_browser(url: str, _scope: ScopeView) -> list[str] | None:
         return None
 
     fetcher = _lab_fetcher()
@@ -652,8 +652,9 @@ def test_html_parser_handles_unquoted_attributes_and_separates_resources() -> No
     )
 
     html = """
-    <a href=/login?next=/home&amp;mode=1>Login</a>
+    <a href=/login?next=/home&amp;mode=1 onclick="location.href='/event-target'">Login</a>
     <form action=/auth/submit><input></form>
+    <p>More information: https://parser.test/text-link</p>
     <img src=/assets/logo.png>
     <script src=/assets/app.js></script>
     <link rel=stylesheet href=/assets/site.css>
@@ -665,6 +666,8 @@ def test_html_parser_handles_unquoted_attributes_and_separates_resources() -> No
     assert "/login?next=/home&mode=1" in navigation
     assert "/auth/submit" in navigation
     assert "/oauth/start" in navigation
+    assert "/event-target" in navigation
+    assert "https://parser.test/text-link" in navigation
     assert "/assets/logo.png" in resources
     assert "/assets/app.js" in resources
     assert "/assets/site.css" in resources
