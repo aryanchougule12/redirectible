@@ -733,8 +733,8 @@ _INDEX_HTML = """<!DOCTYPE html>
     </div>
     <div class="inventory-wrap">
       <table><thead><tr>
-        <th>Referenced URL</th><th>Parent page</th><th>Depth</th><th>Scope</th>
-        <th>Crawl decision</th><th>Reason</th>
+        <th>Referenced URL</th><th>Parent page</th><th>Depth</th><th>Reference type</th>
+        <th>Scope</th><th>Crawl decision</th><th>Reason</th>
       </tr></thead><tbody id="reference-rows"></tbody></table>
     </div>
     <div class="muted">A reference is an observed link, not proof that the destination was fetched or authorized. Repeated links from different parents remain separate edges.</div>
@@ -776,7 +776,9 @@ const graphEdges = [];
 const graphEdgeKeys = new Set();
 const graphGroups = new Map();
 const graphGroupEdges = new Map();
+const graphSpatialBuckets = new Map();
 const graphReferences = [];
+let inventoryTimer = 0;
 const GRAPH_NODE_CAP = 100000;
 const GRAPH_EDGE_CAP = 100000;
 const INVENTORY_PAGE_CAP = 300;
@@ -892,6 +894,8 @@ function addUrl(fr) {
   urlTotal++;
   const node = ensureGraphNode(fr.url, null, "");
   if (node) node.source = fr.source || node.source;
+  scheduleGraphDraw();
+  scheduleInventoryRender();
   const wrap = $("urls");
   const div = document.createElement("div");
   div.className = "url-row";
@@ -922,7 +926,7 @@ function ensureGraphNode(url, depth, parentUrl) {
       source: "", scopeStatus: "", crawlStatus: "referenced", crawlReason: "",
       httpStatus: null, contentType: "", linksFound: 0, candidateStatus: "pending",
       scanStatus: "not_queued", param: "", sequence: graphSequence++,
-      groupKey: "", x: 0, y: 0
+      groupKey: "", bucketKey: "", x: 0, y: 0
     };
     graphNodes.set(url, node);
     layoutGraphNode(node, node.depth);
@@ -938,6 +942,10 @@ function layoutGraphNode(node, depth) {
   const d = Number.isInteger(depth) ? depth : -1;
   const key = graphGroupKey(node.url, d);
   if (node.groupKey === key) return;
+  if (node.bucketKey) {
+    const previous = graphSpatialBuckets.get(node.bucketKey) || [];
+    graphSpatialBuckets.set(node.bucketKey, previous.filter(item => item !== node));
+  }
   const group = graphGroups.get(key) || {
     key: key, depth: d, index: graphGroups.size, count: 0, nodes: [],
     x: 110 + Math.max(0, d) * 280, y: 100 + graphGroups.size * 210
@@ -948,6 +956,10 @@ function layoutGraphNode(node, depth) {
   node.y = group.y + 34 + group.count * 22;
   group.count++;
   group.nodes.push(node);
+  node.bucketKey = Math.floor(node.x / 280) + "|" + Math.floor(node.y / 100);
+  const bucket = graphSpatialBuckets.get(node.bucketKey) || [];
+  bucket.push(node);
+  graphSpatialBuckets.set(node.bucketKey, bucket);
 }
 function addGraphEdge(parentUrl, childUrl) {
   if (!parentUrl || !childUrl || graphEdges.length >= GRAPH_EDGE_CAP) return;
@@ -980,7 +992,7 @@ function onReferenceFrame(fr) {
     url: fr.url, parentUrl: fr.parent_url || "", depth: fr.depth,
     scopeStatus: fr.scope_status || "unknown", referenceType: fr.reference_type || "navigation"
   });
-  renderReferenceTable();
+  scheduleInventoryRender();
   updateGraphCount();
   scheduleGraphDraw();
 }
@@ -997,7 +1009,7 @@ function onCrawlFrame(fr) {
   if (fr.http_status != null) node.httpStatus = fr.http_status;
   if (fr.content_type) node.contentType = fr.content_type;
   if (Number.isFinite(fr.links_found)) node.linksFound = fr.links_found;
-  renderCrawlTable();
+  scheduleInventoryRender();
   updateSelectedDetails();
   scheduleGraphDraw();
 }
@@ -1007,7 +1019,7 @@ function onClassificationFrame(fr) {
   node.candidateStatus = fr.candidate_status || "unknown";
   if (fr.reason) node.candidateReason = fr.reason;
   if (fr.param) node.param = fr.param;
-  renderCrawlTable();
+  scheduleInventoryRender();
   updateSelectedDetails();
   scheduleGraphDraw();
 }
@@ -1017,7 +1029,7 @@ function onScanFrame(fr) {
   node.scanStatus = fr.scan_status || "unknown";
   if (fr.param) node.param = fr.param;
   if (fr.reason) node.scanReason = fr.reason;
-  renderCrawlTable();
+  scheduleInventoryRender();
   updateSelectedDetails();
   scheduleGraphDraw();
 }
@@ -1234,25 +1246,36 @@ function focusGraphNode(node) {
 function graphNodeAt(screenX, screenY) {
   const worldX = (screenX - graphCamera.x) / graphCamera.scale;
   const worldY = (screenY - graphCamera.y) / graphCamera.scale;
-  let best = null, bestDistance = Infinity;
-  const threshold = Math.max(12, 10 / graphCamera.scale);
-  for (const node of graphNodes.values()) {
-    const dx = node.x - worldX, dy = node.y - worldY;
-    const dist = dx * dx + dy * dy;
-    if (dist < threshold * threshold && dist < bestDistance) {
-      best = node;
-      bestDistance = dist;
-    }
-  }
-  if (best) return best;
   if (graphCamera.scale < 0.42) {
+    let groupBest = null, groupDistance = Infinity;
     for (const group of graphGroups.values()) {
       const gy = group.y + 34 + Math.max(0, group.count - 1) * 11;
       const dx = group.x - worldX, dy = gy - worldY;
-      if (dx * dx + dy * dy < 22 * 22) return group.nodes[0] || null;
+      const dist = dx * dx + dy * dy;
+      if (dist < 28 * 28 && dist < groupDistance) {
+        groupBest = group.nodes[0] || null;
+        groupDistance = dist;
+      }
+    }
+    return groupBest;
+  }
+  let best = null, bestDistance = Infinity;
+  const threshold = Math.max(12, 10 / graphCamera.scale);
+  const bx = Math.floor(worldX / 280), by = Math.floor(worldY / 100);
+  for (let dxBucket = -1; dxBucket <= 1; dxBucket++) {
+    for (let dyBucket = -1; dyBucket <= 1; dyBucket++) {
+      const bucket = graphSpatialBuckets.get((bx + dxBucket) + "|" + (by + dyBucket)) || [];
+      for (const node of bucket) {
+        const dx = node.x - worldX, dy = node.y - worldY;
+        const dist = dx * dx + dy * dy;
+        if (dist < threshold * threshold && dist < bestDistance) {
+          best = node;
+          bestDistance = dist;
+        }
+      }
     }
   }
-  return null;
+  return best;
 }
 function updateSelectedDetails() {
   const node = graphSelected ? graphNodes.get(graphSelected) : null;
@@ -1304,7 +1327,8 @@ function renderReferenceTable() {
     const tr = document.createElement("tr");
     tr.innerHTML =
       "<td>" + esc(row.url) + "</td><td>" + esc(row.parentUrl || "—") + "</td>" +
-      "<td>" + esc(row.depth) + "</td><td>" + esc(row.scopeStatus) + "</td>" +
+      "<td>" + esc(row.depth) + "</td><td>" + esc(row.referenceType) + "</td>" +
+      "<td>" + esc(row.scopeStatus) + "</td>" +
       "<td><span class=\"status-pill\">" + esc(node ? node.crawlStatus : "referenced") + "</span></td>" +
       "<td>" + esc(node ? node.crawlReason : "") + "</td>";
     tr.onclick = () => {
@@ -1350,6 +1374,16 @@ function activateWorkspaceTab(name) {
   document.querySelectorAll(".workspace-view").forEach(view =>
     view.classList.toggle("active", view.id === "view-" + name));
   if (name === "graph") scheduleGraphDraw();
+  else if (name === "references") renderReferenceTable();
+  else if (name === "crawl") renderCrawlTable();
+}
+function scheduleInventoryRender() {
+  if (inventoryTimer) return;
+  inventoryTimer = window.setTimeout(() => {
+    inventoryTimer = 0;
+    if ($("view-references").classList.contains("active")) renderReferenceTable();
+    if ($("view-crawl").classList.contains("active")) renderCrawlTable();
+  }, 220);
 }
 function initCrawlGraph() {
   const canvas = $("crawl-graph");
@@ -1454,7 +1488,9 @@ function findGraphUrl() {
 }
 function resetCrawlGraph() {
   graphNodes.clear(); graphEdges.length = 0; graphEdgeKeys.clear();
-  graphGroups.clear(); graphGroupEdges.clear(); graphReferences.length = 0;
+  graphGroups.clear(); graphGroupEdges.clear(); graphSpatialBuckets.clear();
+  graphReferences.length = 0;
+  if (inventoryTimer) { clearTimeout(inventoryTimer); inventoryTimer = 0; }
   graphSequence = 0; graphSelected = null; graphHovered = null;
   graphCamera = {x: 40, y: 40, scale: 0.5};
   $("reference-rows").innerHTML = ""; $("crawl-rows").innerHTML = "";
