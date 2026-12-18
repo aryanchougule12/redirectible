@@ -402,7 +402,8 @@ async def test_crawler_follows_in_scope_subdomain_under_subtree_scope() -> None:
     }
     fetcher = _HostGraphFetcher(pages)
     source = CrawlSource(fetcher, start_url="https://a.example.com/")
-    got = [u async for u in source.urls(Scope.resolve("example.com", include_subdomains=True))]
+    scope = Scope.resolve("example.com", include_subdomains=True)
+    got = [u async for u in source.urls(scope)]
     assert any("b.example.com/landing" in u for u in got)
     assert any("b.example.com/deep" in u for u in got)
 
