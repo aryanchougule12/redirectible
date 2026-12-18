@@ -12,7 +12,6 @@ from redirectible.discovery.param_wordlist import (
     PARAMETER_GROUPS,
     REDIRECT_PARAMS,
     parameter_family,
-    parameter_families,
 )
 
 
@@ -27,6 +26,8 @@ def test_parameter_catalogue_is_case_insensitive_and_deduplicated() -> None:
 
 
 def test_parameter_families_classify_contextual_aliases() -> None:
+    from redirectible.discovery.param_wordlist import parameter_families
+
     assert parameter_family("postLogoutRedirectUri") == "oauth_oidc"
     assert parameter_family("Relay_State") == "saml_sso"
     assert parameter_family("returnTo") == "framework_navigation"
