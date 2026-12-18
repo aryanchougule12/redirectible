@@ -178,9 +178,9 @@ class CrawlSource:
 
         content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
         if content_type in {"application/json", "text/json"} or content_type.endswith("+json"):
-            raw_links = extract_json_links(body)
+            raw_links = extract_json_links(body, max_links=self.max_links_per_page)
         elif content_type in {"text/html", "application/xhtml+xml"}:
-            raw_links = extract_navigation_links(body)
+            raw_links = extract_navigation_links(body, max_links=self.max_links_per_page)
         elif not content_type:
             sample = body.lstrip()[:64].lower()
             if sample.startswith("<"):
