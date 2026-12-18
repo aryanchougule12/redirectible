@@ -66,8 +66,8 @@ in-scope BBP/VDP target, a lab, your own app). Three controls enforce that:
 
 - **Scope lock.** Every outbound request passes a scope gate. With `--scope FILE`
   you list allowed hosts (`example.com` matches exactly; `*.example.com` matches
-  the apex and subdomains). With no file, scope is **derived from the target and
-  locked to that one host**. An off-scope host is **refused before the request is
+  the apex and subdomains). With no file, scope is **exact-host by default**; `--include-subdomains` explicitly opts
+  into the target's subdomain tree. An off-scope host is **refused before the request is
   sent** and recorded — the scanner cannot wander.
 - **Rate limiting.** `--rate` caps requests per second per host; `--concurrency`
   bounds in-flight requests. Be a polite guest.
