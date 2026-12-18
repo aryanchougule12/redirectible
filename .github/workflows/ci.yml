@@ -28,6 +28,11 @@ jobs:
       - name: Lint (ruff)
         run: ruff check .
 
+      - name: Validate dashboard JavaScript syntax
+        run: |
+          python -c "from pathlib import Path; from redirectible.web import _DASHBOARD_JS; Path('/tmp/redirectible-dashboard.js').write_text(_DASHBOARD_JS, encoding='utf-8')"
+          node --check /tmp/redirectible-dashboard.js
+
       - name: Type-check (mypy --strict)
         run: mypy --strict src tests
 
