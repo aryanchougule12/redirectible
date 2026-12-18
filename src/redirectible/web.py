@@ -755,6 +755,7 @@ _INDEX_HTML = """<!DOCTYPE html>
 <script>
 const SOURCES = __SOURCE_KEYS__;
 const $ = (id) => document.getElementById(id);
+
 const srcRow = $("sources");
 for (const [key, label] of SOURCES) {
   const l = document.createElement("label");
@@ -767,6 +768,27 @@ const URL_CAP = 1000;
 const offscope = {};        // host -> {count, sample, promoting}
 const OFFSCOPE_HOST_CAP = 300;
 let offscopeFilter = "";
+
+// The graph uses one node per canonical URL and one edge per observed
+// parent->child reference. Rendering is canvas-based and culls to the viewport.
+const graphNodes = new Map();
+const graphEdges = [];
+const graphEdgeKeys = new Set();
+const graphGroups = new Map();
+const graphGroupEdges = new Map();
+const graphReferences = [];
+const GRAPH_NODE_CAP = 100000;
+const GRAPH_EDGE_CAP = 100000;
+const INVENTORY_PAGE_CAP = 300;
+let graphSequence = 0;
+let graphSelected = null;
+let graphHovered = null;
+let graphCamera = {x: 40, y: 40, scale: 0.5};
+let graphDrawFrame = 0;
+let graphDragging = false;
+let graphDragMoved = false;
+let graphPointer = null;
+let graphCameraAnimation = 0;
 // Common multi-label public suffixes, so the confirm names the right domain
 // for e.g. bbc.co.uk. The backend recomputes the registrable authoritatively
 // (via the public suffix list) before anything is crawled; this is display only.
@@ -805,6 +827,8 @@ function resetLive() {
   $("detail").textContent = "Select a finding to see its evidence.";
   $("sources_live").innerHTML = '<span class="k">sources:</span> (waiting)';
   urlTotal = 0; $("urls").innerHTML = ""; $("urls-count").textContent = "0";
+  resetCrawlGraph();
+  $("reference-search").value = ""; $("crawl-search").value = ""; $("graph-search").value = "";
   for (const h of Object.keys(offscope)) delete offscope[h];
   $("offscope").innerHTML = ""; $("offscope-count").textContent = "0";
   renderFunnel({discovered: 0, candidates: 0, scanning: 0, synth: 0, unreachable: 0});
@@ -866,6 +890,8 @@ function promote(host) {
 }
 function addUrl(fr) {
   urlTotal++;
+  const node = ensureGraphNode(fr.url, null, "");
+  if (node) node.source = fr.source || node.source;
   const wrap = $("urls");
   const div = document.createElement("div");
   div.className = "url-row";
@@ -877,6 +903,567 @@ function addUrl(fr) {
     urlTotal > shown ? `showing ${shown} of ${urlTotal}` : String(urlTotal);
   wrap.scrollTop = wrap.scrollHeight;
 }
+function graphGroupKey(url, depth) {
+  let host = "unknown", firstPath = "/";
+  try {
+    const parsed = new URL(url);
+    host = parsed.hostname;
+    firstPath = parsed.pathname.split("/").filter(Boolean)[0] || "/";
+  } catch (_) {}
+  return String(depth) + "|" + host + "|" + firstPath;
+}
+function ensureGraphNode(url, depth, parentUrl) {
+  if (!url || typeof url !== "string") return null;
+  let node = graphNodes.get(url);
+  if (!node) {
+    if (graphNodes.size >= GRAPH_NODE_CAP) return null;
+    node = {
+      url: url, depth: Number.isInteger(depth) ? depth : -1, parentUrl: parentUrl || "",
+      source: "", scopeStatus: "", crawlStatus: "referenced", crawlReason: "",
+      httpStatus: null, contentType: "", linksFound: 0, candidateStatus: "pending",
+      scanStatus: "not_queued", param: "", sequence: graphSequence++,
+      groupKey: "", x: 0, y: 0
+    };
+    graphNodes.set(url, node);
+    layoutGraphNode(node, node.depth);
+  } else if (Number.isInteger(depth) && (node.depth < 0 || depth < node.depth)) {
+    node.depth = depth;
+    layoutGraphNode(node, depth);
+  }
+  if (parentUrl) node.parentUrl = node.parentUrl || parentUrl;
+  scheduleGraphDraw();
+  return node;
+}
+function layoutGraphNode(node, depth) {
+  const d = Number.isInteger(depth) ? depth : -1;
+  const key = graphGroupKey(node.url, d);
+  if (node.groupKey === key) return;
+  const group = graphGroups.get(key) || {
+    key: key, depth: d, index: graphGroups.size, count: 0, nodes: [],
+    x: 110 + Math.max(0, d) * 280, y: 100 + graphGroups.size * 210
+  };
+  if (!graphGroups.has(key)) graphGroups.set(key, group);
+  node.groupKey = key;
+  node.x = group.x;
+  node.y = group.y + 34 + group.count * 22;
+  group.count++;
+  group.nodes.push(node);
+}
+function addGraphEdge(parentUrl, childUrl) {
+  if (!parentUrl || !childUrl || graphEdges.length >= GRAPH_EDGE_CAP) return;
+  const key = parentUrl + "\u0000" + childUrl;
+  if (graphEdgeKeys.has(key)) return;
+  const parent = ensureGraphNode(parentUrl, null, "");
+  const child = ensureGraphNode(childUrl, null, parentUrl);
+  if (!parent || !child) return;
+  graphEdgeKeys.add(key);
+  graphEdges.push({source: parentUrl, target: childUrl});
+  const clusterKey = parent.groupKey + "\u0001" + child.groupKey;
+  graphGroupEdges.set(clusterKey, (graphGroupEdges.get(clusterKey) || 0) + 1);
+}
+function onReferenceFrame(fr) {
+  const node = ensureGraphNode(fr.url, Number.isInteger(fr.depth) ? fr.depth : null, fr.parent_url);
+  if (!node) return;
+  if (fr.parent_url) {
+    ensureGraphNode(fr.parent_url, Number.isInteger(fr.depth) ? Math.max(0, fr.depth - 1) : null, "");
+    addGraphEdge(fr.parent_url, fr.url);
+  }
+  if (fr.scope_status) node.scopeStatus = fr.scope_status;
+  if (fr.crawl_status && (
+    !node.crawlStatus || node.crawlStatus === "referenced" ||
+    node.crawlStatus === "queued" || node.crawlStatus === "already_scheduled"
+  )) {
+    node.crawlStatus = fr.crawl_status;
+    node.crawlReason = fr.reason || node.crawlReason;
+  }
+  graphReferences.push({
+    url: fr.url, parentUrl: fr.parent_url || "", depth: fr.depth,
+    scopeStatus: fr.scope_status || "unknown", referenceType: fr.reference_type || "navigation"
+  });
+  renderReferenceTable();
+  updateGraphCount();
+  scheduleGraphDraw();
+}
+function onCrawlFrame(fr) {
+  if (fr.crawl_status === "reference_limit") {
+    log("reference inventory cap reached: " + fr.reason);
+    return;
+  }
+  const node = ensureGraphNode(fr.url, Number.isInteger(fr.depth) ? fr.depth : null, fr.parent_url);
+  if (!node) return;
+  if (fr.scope_status) node.scopeStatus = fr.scope_status;
+  if (fr.crawl_status) node.crawlStatus = fr.crawl_status;
+  if (fr.reason) node.crawlReason = fr.reason;
+  if (fr.http_status != null) node.httpStatus = fr.http_status;
+  if (fr.content_type) node.contentType = fr.content_type;
+  if (Number.isFinite(fr.links_found)) node.linksFound = fr.links_found;
+  renderCrawlTable();
+  updateSelectedDetails();
+  scheduleGraphDraw();
+}
+function onClassificationFrame(fr) {
+  const node = ensureGraphNode(fr.url, null, "");
+  if (!node) return;
+  node.candidateStatus = fr.candidate_status || "unknown";
+  if (fr.reason) node.candidateReason = fr.reason;
+  if (fr.param) node.param = fr.param;
+  renderCrawlTable();
+  updateSelectedDetails();
+  scheduleGraphDraw();
+}
+function onScanFrame(fr) {
+  const node = ensureGraphNode(fr.url, null, "");
+  if (!node) return;
+  node.scanStatus = fr.scan_status || "unknown";
+  if (fr.param) node.param = fr.param;
+  if (fr.reason) node.scanReason = fr.reason;
+  renderCrawlTable();
+  updateSelectedDetails();
+  scheduleGraphDraw();
+}
+function statusColor(node) {
+  const status = node.crawlStatus || "";
+  if (status === "expanded" || status === "expanded_no_links" || status === "redirect_response") return "#36b878";
+  if (status === "robots_blocked" || status === "url_limit" || status === "depth_limit" ||
+      status === "reference_limit" || status === "response_too_large" ||
+      status === "unsupported_content_type") return "#e1ae52";
+  if (status === "fetch_failed" || status === "http_error" || status === "redirect_without_location") return "#e36c70";
+  if (status === "not_crawled" || node.scopeStatus === "out_of_scope") return "#8593a6";
+  if (node.scanStatus === "scanning") return "#b88ae8";
+  return "#50a8d8";
+}
+function updateGraphCount() {
+  $("graph-count").textContent = graphNodes.size + " nodes · " + graphEdges.length + " links";
+}
+function graphWorldBounds() {
+  if (!graphGroups.size) return {minX: 0, maxX: 1000, minY: 0, maxY: 600};
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const group of graphGroups.values()) {
+    minX = Math.min(minX, group.x);
+    maxX = Math.max(maxX, group.x);
+    minY = Math.min(minY, group.y);
+    maxY = Math.max(maxY, group.y);
+  }
+  return {minX: minX - 100, maxX: maxX + 180, minY: minY - 80, maxY: maxY + 100};
+}
+function graphStageSize() {
+  const stage = $("graph-stage");
+  return {width: stage.clientWidth || 800, height: stage.clientHeight || 500};
+}
+function scheduleGraphDraw() {
+  if (graphDrawFrame) return;
+  graphDrawFrame = requestAnimationFrame(() => {
+    graphDrawFrame = 0;
+    drawCrawlGraph();
+  });
+}
+function drawCrawlGraph() {
+  const canvas = $("crawl-graph");
+  if (!canvas || !canvas.clientWidth) return;
+  const width = canvas.clientWidth, height = canvas.clientHeight;
+  const dpr = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = "#090d13";
+  ctx.fillRect(0, 0, width, height);
+  if (!graphNodes.size) {
+    ctx.fillStyle = "#718198";
+    ctx.font = "13px ui-monospace, monospace";
+    ctx.fillText("Start a crawl to build the reference graph.", 22, 32);
+    drawGraphMinimap();
+    return;
+  }
+  const camera = graphCamera;
+  const left = -camera.x / camera.scale;
+  const top = -camera.y / camera.scale;
+  const right = (width - camera.x) / camera.scale;
+  const bottom = (height - camera.y) / camera.scale;
+  ctx.save();
+  ctx.translate(camera.x, camera.y);
+  ctx.scale(camera.scale, camera.scale);
+  if (camera.scale < 0.42) {
+    for (const entry of graphGroupEdges.entries()) {
+      const parts = entry[0].split("\u0001");
+      const source = graphGroups.get(parts[0]), target = graphGroups.get(parts[1]);
+      if (!source || !target) continue;
+      const sy = source.y + 34 + Math.max(0, source.count - 1) * 11;
+      const ty = target.y + 34 + Math.max(0, target.count - 1) * 11;
+      if (Math.max(source.x, target.x) < left - 200 || Math.min(source.x, target.x) > right + 200 ||
+          Math.max(sy, ty) < top - 100 || Math.min(sy, ty) > bottom + 100) continue;
+      ctx.beginPath();
+      ctx.moveTo(source.x + 9, sy);
+      ctx.bezierCurveTo(source.x + 100, sy, target.x - 100, ty, target.x - 9, ty);
+      ctx.strokeStyle = "rgba(91,129,165,0.22)";
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+    }
+    for (const group of graphGroups.values()) {
+      const y = group.y + 34 + Math.max(0, group.count - 1) * 11;
+      if (group.x < left - 40 || group.x > right + 40 || y < top - 30 || y > bottom + 30) continue;
+      ctx.beginPath();
+      ctx.arc(group.x, y, Math.min(18, 6 + Math.log2(group.count + 1) * 2), 0, Math.PI * 2);
+      ctx.fillStyle = "#3e86b5";
+      ctx.fill();
+      if (camera.scale > 0.13) {
+        ctx.fillStyle = "#9eb1c8";
+        ctx.font = "14px ui-monospace, monospace";
+        const label = group.key.split("|").slice(1).join("/") + " · " + group.count;
+        ctx.fillText(label.slice(0, 56), group.x + 18, y + 4);
+      }
+    }
+  } else {
+    for (const edge of graphEdges) {
+      const source = graphNodes.get(edge.source), target = graphNodes.get(edge.target);
+      if (!source || !target) continue;
+      if ((source.x < left - 80 && target.x < left - 80) ||
+          (source.x > right + 80 && target.x > right + 80) ||
+          (source.y < top - 60 && target.y < top - 60) ||
+          (source.y > bottom + 60 && target.y > bottom + 60)) continue;
+      ctx.beginPath();
+      ctx.moveTo(source.x + 5, source.y);
+      ctx.bezierCurveTo(source.x + 100, source.y, target.x - 100, target.y, target.x - 5, target.y);
+      ctx.strokeStyle = "rgba(91,129,165,0.28)";
+      ctx.lineWidth = Math.max(0.7, 1 / camera.scale);
+      ctx.stroke();
+    }
+    for (const node of graphNodes.values()) {
+      if (node.x < left - 30 || node.x > right + 30 || node.y < top - 25 || node.y > bottom + 25) continue;
+      const selected = graphSelected === node.url;
+      const hovered = graphHovered === node.url;
+      ctx.beginPath();
+      ctx.arc(node.x, node.y, selected ? 7 : hovered ? 6 : 4.5, 0, Math.PI * 2);
+      ctx.fillStyle = statusColor(node);
+      ctx.fill();
+      if (selected || hovered || node.candidateStatus === "qualified") {
+        ctx.beginPath();
+        ctx.arc(node.x, node.y, selected ? 11 : 8, 0, Math.PI * 2);
+        ctx.strokeStyle = selected ? "#f2d27d" : node.candidateStatus === "qualified" ? "#6fc7e8" : "#d4deeb";
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
+      if (camera.scale > 0.78) {
+        ctx.fillStyle = "#b9c7da";
+        ctx.font = "12px ui-monospace, monospace";
+        const label = node.url.length > 88 ? node.url.slice(0, 85) + "…" : node.url;
+        ctx.fillText(label, node.x + 10, node.y + 4);
+      }
+    }
+  }
+  ctx.restore();
+  drawGraphMinimap();
+}
+function drawGraphMinimap() {
+  const canvas = $("graph-map");
+  if (!canvas || !canvas.clientWidth) return;
+  const width = canvas.clientWidth, height = canvas.clientHeight;
+  const dpr = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  ctx.fillStyle = "#0a1019";
+  ctx.fillRect(0, 0, width, height);
+  const bounds = graphWorldBounds();
+  const spanX = Math.max(1, bounds.maxX - bounds.minX);
+  const spanY = Math.max(1, bounds.maxY - bounds.minY);
+  const sx = width / spanX, sy = height / spanY;
+  for (const group of graphGroups.values()) {
+    const x = (group.x - bounds.minX) * sx;
+    const y = (group.y + 34 - bounds.minY) * sy;
+    ctx.fillStyle = "#6099c3";
+    ctx.fillRect(x, y, 2, 2);
+  }
+  const stage = graphStageSize();
+  const viewLeft = (-graphCamera.x / graphCamera.scale - bounds.minX) * sx;
+  const viewTop = (-graphCamera.y / graphCamera.scale - bounds.minY) * sy;
+  const viewWidth = (stage.width / graphCamera.scale) * sx;
+  const viewHeight = (stage.height / graphCamera.scale) * sy;
+  ctx.strokeStyle = "#efcf79";
+  ctx.lineWidth = 1;
+  ctx.strokeRect(viewLeft, viewTop, Math.max(3, viewWidth), Math.max(3, viewHeight));
+}
+function animateGraphCamera(next) {
+  if (graphCameraAnimation) cancelAnimationFrame(graphCameraAnimation);
+  const from = {x: graphCamera.x, y: graphCamera.y, scale: graphCamera.scale};
+  const started = performance.now(), duration = 360;
+  function frame(now) {
+    const t = Math.min(1, (now - started) / duration);
+    const ease = 1 - Math.pow(1 - t, 3);
+    graphCamera.x = from.x + (next.x - from.x) * ease;
+    graphCamera.y = from.y + (next.y - from.y) * ease;
+    graphCamera.scale = from.scale + (next.scale - from.scale) * ease;
+    scheduleGraphDraw();
+    if (t < 1) graphCameraAnimation = requestAnimationFrame(frame);
+    else graphCameraAnimation = 0;
+  }
+  graphCameraAnimation = requestAnimationFrame(frame);
+}
+function fitCrawlGraph() {
+  if (!graphNodes.size) return;
+  const bounds = graphWorldBounds(), stage = graphStageSize();
+  const spanX = Math.max(240, bounds.maxX - bounds.minX);
+  const spanY = Math.max(220, bounds.maxY - bounds.minY);
+  const scale = Math.max(0.045, Math.min(0.8, Math.min((stage.width - 70) / spanX, (stage.height - 70) / spanY)));
+  animateGraphCamera({
+    x: (stage.width - spanX * scale) / 2 - bounds.minX * scale,
+    y: (stage.height - spanY * scale) / 2 - bounds.minY * scale,
+    scale: scale
+  });
+}
+function focusGraphNode(node) {
+  if (!node) return;
+  const stage = graphStageSize();
+  const scale = Math.max(0.85, graphCamera.scale);
+  animateGraphCamera({
+    x: stage.width / 2 - node.x * scale,
+    y: stage.height / 2 - node.y * scale,
+    scale: scale
+  });
+  graphSelected = node.url;
+  updateSelectedDetails();
+  scheduleGraphDraw();
+}
+function graphNodeAt(screenX, screenY) {
+  const worldX = (screenX - graphCamera.x) / graphCamera.scale;
+  const worldY = (screenY - graphCamera.y) / graphCamera.scale;
+  let best = null, bestDistance = Infinity;
+  const threshold = Math.max(12, 10 / graphCamera.scale);
+  for (const node of graphNodes.values()) {
+    const dx = node.x - worldX, dy = node.y - worldY;
+    const dist = dx * dx + dy * dy;
+    if (dist < threshold * threshold && dist < bestDistance) {
+      best = node;
+      bestDistance = dist;
+    }
+  }
+  if (best) return best;
+  if (graphCamera.scale < 0.42) {
+    for (const group of graphGroups.values()) {
+      const gy = group.y + 34 + Math.max(0, group.count - 1) * 11;
+      const dx = group.x - worldX, dy = gy - worldY;
+      if (dx * dx + dy * dy < 22 * 22) return group.nodes[0] || null;
+    }
+  }
+  return null;
+}
+function updateSelectedDetails() {
+  const node = graphSelected ? graphNodes.get(graphSelected) : null;
+  if (!node) {
+    $("graph-details").textContent = "Select a node to inspect its parent, depth, crawl decision, response and scan status.";
+    return;
+  }
+  const children = graphEdges.filter(edge => edge.source === node.url).length;
+  const parents = graphEdges.filter(edge => edge.target === node.url).length;
+  const lines = [
+    "URL: " + node.url,
+    "Depth: " + (node.depth >= 0 ? node.depth : "unknown"),
+    "Parent: " + (node.parentUrl || "seed / not recorded"),
+    "Observed parent links: " + parents + " · Child links: " + children,
+    "Scope: " + (node.scopeStatus || "unknown"),
+    "Crawl: " + (node.crawlStatus || "unknown"),
+    "Stop / decision reason: " + (node.crawlReason || "—"),
+    "HTTP: " + (node.httpStatus == null ? "—" : node.httpStatus),
+    "Content type: " + (node.contentType || "—"),
+    "Links found: " + node.linksFound,
+    "Candidate: " + (node.candidateStatus || "unknown"),
+    "Scan: " + (node.scanStatus || "not queued"),
+    "Parameter: " + (node.param || "—")
+  ];
+  $("graph-details").textContent = lines.join("\n");
+}
+function selectGraphNode(node, focus) {
+  if (!node) return;
+  graphSelected = node.url;
+  updateSelectedDetails();
+  scheduleGraphDraw();
+  if (focus) focusGraphNode(node);
+}
+function renderReferenceTable() {
+  const query = $("reference-search").value.trim().toLowerCase();
+  const matched = graphReferences.filter(row => {
+    const node = graphNodes.get(row.url);
+    const text = row.url + " " + row.parentUrl + " " + row.scopeStatus + " " +
+      (node ? node.crawlStatus + " " + node.crawlReason : "");
+    return !query || text.toLowerCase().includes(query);
+  });
+  $("reference-count").textContent = matched.length + " references" +
+    (graphReferences.length >= GRAPH_EDGE_CAP ? " · display capped" : "");
+  const shown = matched.slice(-INVENTORY_PAGE_CAP).reverse();
+  const body = $("reference-rows");
+  body.innerHTML = "";
+  for (const row of shown) {
+    const node = graphNodes.get(row.url);
+    const tr = document.createElement("tr");
+    tr.innerHTML =
+      "<td>" + esc(row.url) + "</td><td>" + esc(row.parentUrl || "—") + "</td>" +
+      "<td>" + esc(row.depth) + "</td><td>" + esc(row.scopeStatus) + "</td>" +
+      "<td><span class=\"status-pill\">" + esc(node ? node.crawlStatus : "referenced") + "</span></td>" +
+      "<td>" + esc(node ? node.crawlReason : "") + "</td>";
+    tr.onclick = () => {
+      const n = graphNodes.get(row.url);
+      if (n) { $("view-graph").classList.add("active"); document.querySelectorAll(".workspace-tab").forEach(b => b.classList.toggle("active", b.dataset.view === "graph")); document.querySelectorAll(".workspace-view").forEach(v => v.classList.toggle("active", v.id === "view-graph")); selectGraphNode(n, true); }
+    };
+    body.appendChild(tr);
+  }
+}
+function renderCrawlTable() {
+  const query = $("crawl-search").value.trim().toLowerCase();
+  const rows = Array.from(graphNodes.values()).filter(node => {
+    const text = node.url + " " + node.crawlStatus + " " + node.crawlReason + " " +
+      node.candidateStatus + " " + node.scanStatus + " " + node.contentType;
+    return !query || text.toLowerCase().includes(query);
+  }).sort((a, b) => b.sequence - a.sequence);
+  $("crawl-count").textContent = rows.length + " URLs";
+  const body = $("crawl-rows");
+  body.innerHTML = "";
+  for (const node of rows.slice(0, INVENTORY_PAGE_CAP)) {
+    const tr = document.createElement("tr");
+    tr.innerHTML =
+      "<td>" + esc(node.url) + "</td><td>" + esc(node.depth < 0 ? "—" : node.depth) + "</td>" +
+      "<td>" + esc(node.httpStatus == null ? "—" : node.httpStatus) + "</td>" +
+      "<td>" + esc(node.contentType || "—") + "</td>" +
+      "<td>" + esc(node.crawlStatus || "unknown") + "</td>" +
+      "<td>" + esc(node.candidateStatus || "pending") + "</td>" +
+      "<td>" + esc(node.scanStatus || "not_queued") + "</td>" +
+      "<td>" + esc(node.crawlReason || node.candidateReason || node.scanReason || "") + "</td>";
+    tr.onclick = () => selectGraphNode(node, true);
+    body.appendChild(tr);
+  }
+  if (rows.length > INVENTORY_PAGE_CAP) {
+    const tr = document.createElement("tr");
+    tr.innerHTML = "<td colspan=\"8\" class=\"muted\">Showing latest " +
+      INVENTORY_PAGE_CAP + " rows. Use the filter to narrow the inventory.</td>";
+    body.appendChild(tr);
+  }
+}
+function activateWorkspaceTab(name) {
+  document.querySelectorAll(".workspace-tab").forEach(button =>
+    button.classList.toggle("active", button.dataset.view === name));
+  document.querySelectorAll(".workspace-view").forEach(view =>
+    view.classList.toggle("active", view.id === "view-" + name));
+  if (name === "graph") scheduleGraphDraw();
+}
+function initCrawlGraph() {
+  const canvas = $("crawl-graph");
+  canvas.addEventListener("wheel", event => {
+    event.preventDefault();
+    const rect = canvas.getBoundingClientRect();
+    const px = event.clientX - rect.left, py = event.clientY - rect.top;
+    const factor = Math.exp(-event.deltaY * 0.0012);
+    const nextScale = Math.max(0.035, Math.min(4, graphCamera.scale * factor));
+    const wx = (px - graphCamera.x) / graphCamera.scale;
+    const wy = (py - graphCamera.y) / graphCamera.scale;
+    graphCamera.x = px - wx * nextScale;
+    graphCamera.y = py - wy * nextScale;
+    graphCamera.scale = nextScale;
+    scheduleGraphDraw();
+  }, {passive: false});
+  canvas.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    graphDragging = true; graphDragMoved = false;
+    graphPointer = {x: event.clientX, y: event.clientY};
+    canvas.setPointerCapture(event.pointerId);
+  });
+  canvas.addEventListener("pointermove", event => {
+    const rect = canvas.getBoundingClientRect();
+    const px = event.clientX - rect.left, py = event.clientY - rect.top;
+    if (graphDragging && graphPointer) {
+      const dx = event.clientX - graphPointer.x, dy = event.clientY - graphPointer.y;
+      if (Math.abs(dx) + Math.abs(dy) > 2) graphDragMoved = true;
+      if (graphDragMoved) {
+        graphCamera.x += dx; graphCamera.y += dy;
+        graphPointer = {x: event.clientX, y: event.clientY};
+        canvas.classList.add("dragging");
+        scheduleGraphDraw();
+      }
+    } else {
+      const node = graphNodeAt(px, py);
+      graphHovered = node ? node.url : null;
+      scheduleGraphDraw();
+    }
+  });
+  canvas.addEventListener("pointerup", event => {
+    if (!graphDragging) return;
+    graphDragging = false; graphPointer = null;
+    canvas.classList.remove("dragging");
+    if (!graphDragMoved) {
+      const rect = canvas.getBoundingClientRect();
+      selectGraphNode(graphNodeAt(event.clientX - rect.left, event.clientY - rect.top), false);
+    }
+  });
+  canvas.addEventListener("pointercancel", () => {
+    graphDragging = false; graphPointer = null; canvas.classList.remove("dragging");
+  });
+  canvas.addEventListener("dblclick", event => {
+    const rect = canvas.getBoundingClientRect();
+    selectGraphNode(graphNodeAt(event.clientX - rect.left, event.clientY - rect.top), true);
+  });
+  $("graph-map").addEventListener("click", event => {
+    if (!graphNodes.size) return;
+    const rect = $("graph-map").getBoundingClientRect();
+    const bounds = graphWorldBounds(), stage = graphStageSize();
+    const wx = bounds.minX + ((event.clientX - rect.left) / rect.width) * (bounds.maxX - bounds.minX);
+    const wy = bounds.minY + ((event.clientY - rect.top) / rect.height) * (bounds.maxY - bounds.minY);
+    animateGraphCamera({
+      x: stage.width / 2 - wx * graphCamera.scale,
+      y: stage.height / 2 - wy * graphCamera.scale,
+      scale: graphCamera.scale
+    });
+  });
+  $("graph-fit").onclick = fitCrawlGraph;
+  $("graph-plus").onclick = () => zoomGraphAtCenter(1.35);
+  $("graph-minus").onclick = () => zoomGraphAtCenter(1 / 1.35);
+  $("graph-find").onclick = findGraphUrl;
+  $("graph-search").addEventListener("keydown", event => { if (event.key === "Enter") findGraphUrl(); });
+  $("reference-search").addEventListener("input", renderReferenceTable);
+  $("crawl-search").addEventListener("input", renderCrawlTable);
+  document.querySelectorAll(".workspace-tab").forEach(button =>
+    button.addEventListener("click", () => activateWorkspaceTab(button.dataset.view)));
+  window.addEventListener("resize", scheduleGraphDraw);
+  scheduleGraphDraw();
+}
+function zoomGraphAtCenter(factor) {
+  const stage = graphStageSize();
+  const px = stage.width / 2, py = stage.height / 2;
+  const wx = (px - graphCamera.x) / graphCamera.scale;
+  const wy = (py - graphCamera.y) / graphCamera.scale;
+  const scale = Math.max(0.035, Math.min(4, graphCamera.scale * factor));
+  animateGraphCamera({x: px - wx * scale, y: py - wy * scale, scale: scale});
+}
+function findGraphUrl() {
+  const query = $("graph-search").value.trim().toLowerCase();
+  if (!query) return;
+  let node = graphNodes.get($("graph-search").value.trim());
+  if (!node) {
+    node = Array.from(graphNodes.values()).find(item => item.url.toLowerCase().includes(query));
+  }
+  if (!node) {
+    $("graph-model").textContent = "No discovered URL matches: " + $("graph-search").value.trim();
+    return;
+  }
+  $("graph-model").textContent = "Focused " + node.url;
+  selectGraphNode(node, true);
+}
+function resetCrawlGraph() {
+  graphNodes.clear(); graphEdges.length = 0; graphEdgeKeys.clear();
+  graphGroups.clear(); graphGroupEdges.clear(); graphReferences.length = 0;
+  graphSequence = 0; graphSelected = null; graphHovered = null;
+  graphCamera = {x: 40, y: 40, scale: 0.5};
+  $("reference-rows").innerHTML = ""; $("crawl-rows").innerHTML = "";
+  $("reference-count").textContent = "0 references";
+  $("crawl-count").textContent = "0 URLs";
+  $("graph-model").textContent = "Depth is link-hop distance from the seed. Shared URLs are represented by one node with multiple parent edges. References are recorded before crawl authorization.";
+  updateGraphCount(); updateSelectedDetails(); scheduleGraphDraw();
+}
+
 const funnelState = {discovered: 0, candidates: 0, scanning: 0, synth: 0, unreachable: 0};
 function renderFunnel(f) {
   const synth = f.synth ? ` (+${f.synth} synth)` : "";
@@ -945,6 +1532,10 @@ function onFrame(fr) {
     $("scope").textContent = fr.config.scope ? "scope: " + fr.config.scope : "";
   }
   else if (fr.type === "url") { addUrl(fr); }
+  else if (fr.type === "reference") { onReferenceFrame(fr); }
+  else if (fr.type === "crawl") { onCrawlFrame(fr); }
+  else if (fr.type === "classification") { onClassificationFrame(fr); }
+  else if (fr.type === "scan") { onScanFrame(fr); }
   else if (fr.type === "offscope") { addOffscope(fr); }
   else if (fr.type === "scope") {
     $("scope").textContent = fr.scope ? "scope: " + fr.scope : "";
@@ -996,6 +1587,7 @@ $("stop").onclick = () => {
 };
 $("all").onchange = () => { if ($("all").checked) $("passive_only").checked = false; };
 $("passive_only").onchange = () => { if ($("passive_only").checked) $("all").checked = false; };
+initCrawlGraph();
 $("offscope-filter").oninput = () => {
   offscopeFilter = $("offscope-filter").value.trim().toLowerCase();
   renderOffscope();
