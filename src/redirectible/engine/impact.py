@@ -31,18 +31,17 @@ AUTH_PARAMS: frozenset[str] = frozenset(
     {"redirect_uri", "redirecturi", "relaystate", "return", "returnurl", "callback", "state"}
 )
 
-#: Query keys whose value is an OAuth/OIDC bearer credential: if one of these
-#: reaches the attacker host, the authorization code or token itself is stolen.
+#: Query keys commonly used for OAuth/OIDC credentials. A non-empty value
+#: reaching the canary is observed delivery, not validation of the credential.
 OAUTH_CODE_KEYS: frozenset[str] = frozenset({"code", "access_token", "id_token"})
 
-#: The broader set of secret-bearing query keys. Seeing any of these in the
-#: canary's hit log is proof a credential crossed to the attacker origin.
+#: The broader set of credential-like query keys. A matching L4 hit proves
+#: non-empty parameter-value delivery to the canary, not token validity.
 CREDENTIAL_QUERY_KEYS: frozenset[str] = OAUTH_CODE_KEYS | frozenset(
     {"token", "samlresponse", "assertion", "ticket", "jwt", "session", "sessionid", "sid"}
 )
 
-#: ``redirect_uri``-family parameters: an open redirect here is specifically an
-#: OAuth/OIDC authorization-code (or implicit-token) theft primitive.
+#: ``redirect_uri``-family parameters commonly occur in OAuth/OIDC flows.
 OAUTH_REDIRECT_PARAMS: frozenset[str] = frozenset(
     {"redirect_uri", "redirecturi", "redirect_url", "redirecturl", "callback", "callback_url"}
 )
