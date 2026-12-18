@@ -4,7 +4,7 @@ A finding is only emitted when a probe reached at least L1 (a surface resolves
 to the canary) or produced a dangerous-scheme reflection. L2+ findings are
 "confirmed"; L0/L1 are surfaced at lower confidence. Severity reflects impact,
 not just confidence: a bare off-site redirect is Medium, an auth/SSO parameter
-raises it to High (open redirects there enable token theft), and a confirmed
+raises it to High because it can create credential-exposure risk, and a confirmed
 dangerous-scheme reflection is High/Critical (client-side code execution).
 """
 
@@ -100,7 +100,7 @@ def classify_severity(param: str | None, *, dangerous: bool, scheme: str | None)
 
     Dangerous-scheme success is client-side code exec: ``javascript:`` is
     Critical, other dangerous schemes (``data:``, ``vbscript:``) High. Otherwise
-    an auth/SSO parameter is High (token theft), a plain redirect Medium.
+    an auth/SSO parameter is High (potential credential exposure), a plain redirect Medium.
     """
     if dangerous:
         return Severity.CRITICAL if scheme == "javascript" else Severity.HIGH
