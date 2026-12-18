@@ -79,6 +79,43 @@ async def test_bundle_is_complete(findings: list[Finding], tmp_path: Path) -> No
             assert hit["nonce"] == f.canary_nonce
 
 
+def test_post_request_details_are_saved_for_reproduction(tmp_path: Path) -> None:
+    import base64
+
+    from redirectible.engine.finding import Severity
+    from redirectible.report.bundle import _request_http, _repro_sh, write_finding_bundle
+
+    body = b'{"next":"https://evil.example/nonce"}'
+    finding = Finding(
+        target="https://app.example/redirect",
+        param="next",
+        payload="https://evil.example/nonce",
+        confidence_tier=Tier.L2_CHAIN,
+        severity=Severity.MEDIUM,
+        final_host="evil.example",
+        injection="body_json:post",
+        request_method="POST",
+        request_headers={
+            "content-type": "application/json",
+            "x-session": "[REDACTED]",
+        },
+        request_body_b64=base64.b64encode(body).decode("ascii"),
+    )
+
+    request = _request_http(finding)
+    assert request.startswith("POST /redirect HTTP/1.1")
+    assert "content-type: application/json" in request
+    assert "x-session: [REDACTED]" in request
+    assert request.endswith(body.decode())
+
+    script = _repro_sh(finding)
+    assert "--request POST" in script
+    assert "--data-binary @request-body.bin" in script
+
+    bundle = write_finding_bundle(finding, tmp_path / "findings")
+    assert (bundle.directory / "request-body.bin").read_bytes() == body
+
+
 def test_poc_contains_payload_and_tier(findings: list[Finding]) -> None:
     confirmed = [f for f in findings if f.confirmed]
     assert confirmed
