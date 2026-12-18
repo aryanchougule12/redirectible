@@ -212,6 +212,36 @@ Promote it only after an authorized lab reproduces the complete request-to-
 navigation behavior. A generated differential candidate is not proof of a
 vulnerability.
 
+## Research intelligence catalogue
+
+The research catalogue is a curated, version-controlled index of sources reviewed
+for Redirectible. It includes vendor advisories, researcher writeups, standards,
+OWASP testing guidance, bug-bounty report summaries and a public penetration-test
+sample. Inspect it with:
+
+```bash
+redirectible research-sources
+redirectible research-sources --json
+```
+
+Each source records its publisher, source kind, evidence grade, URL, publication
+date when the source explicitly states one, related CVEs, tags and a short
+summary. Unknown publication dates are left unset rather than inferred.
+
+**Evidence grades matter.** Vendor/security advisories and original researcher
+writeups are distinguished from aggregated bug-bounty summaries. Aggregated
+summaries link back to the original report and are not treated as primary
+evidence. The public OX sample penetration-test PDF carries confidentiality
+markings, so only its public metadata/link is indexed; Redirectible does not
+copy target details, proof-of-concept text or report passages.
+
+The catalogue is not an automatic web scraper and does not silently promote
+new techniques. Research-only ideas such as leading C0 controls, multiple-@
+userinfo parser differences, and OAuth error-path validation-order issues are
+listed for investigation but have no active mutator. A technique moves into an
+experimental pack only after a controlled regression case exists. Promotion to
+stable requires browser/lab evidence, false-positive testing and CI validation.
+
 ## Install
 
 ```bash
