@@ -273,5 +273,10 @@ async def test_robots_blocked_reference_is_classified_but_not_scanned() -> None:
         event.kind == "scan" and event.url == session
         for event in stats
     )
+    # Reference-only matches never receive queue-admission telemetry.
+    assert not any(
+        event.kind == "candidate" and event.url == session
+        for event in stats
+    )
     assert session not in fetcher.requests
     assert "https://session.example.com/robots.txt" in fetcher.requests

@@ -126,6 +126,8 @@ class Stat:
     candidate_status: str = ""
     scan_status: str = ""
     param: str = ""
+    priority: str = ""
+    synthetic: bool = False
 
 
 StatFn = Callable[["Stat"], None]
@@ -274,6 +276,8 @@ async def run_hunt_stream(
         emit_stat(Stat(kind="offscope", url=url, source="crawl"))
 
     classified_references: set[str] = set()
+    # First in-scope source is useful provenance for every URL/parameter pair.
+    url_sources: dict[str, str] = {}
 
     def on_crawl_event(event: CrawlEvent) -> None:
         emit_stat(
@@ -466,6 +470,7 @@ async def run_hunt_stream(
                 counters.scope_dropped += 1
                 continue
             counters.discovered += 1
+            url_sources[url] = source_key
             emit_funnel()
             # Fire-and-forget live event: one newly discovered in-scope URL, with
             # the source that found it. Read-only telemetry, like the funnel.
@@ -480,6 +485,22 @@ async def run_hunt_stream(
         offset = 1000 if cand.synthetic else 0
         await scan_q.put(
             _ScanItem(sort=-int(cand.priority) + offset, seq=next(seq), candidate=cand)
+        )
+        # Record only after admission to the bounded scan queue. Reference-only
+        # classifications never enter the candidate inventory.
+        emit_stat(
+            Stat(
+                kind="candidate",
+                source="active-fuzz" if cand.synthetic else url_sources.get(cand.url, ""),
+                url=cand.url,
+                candidate_status="queued",
+                reason=(
+                    "synthetic_parameter_injected" if cand.synthetic else "observed_parameter"
+                ),
+                param=cand.param or "",
+                priority=cand.priority.label,
+                synthetic=cand.synthetic,
+            )
         )
 
     async def filter_rank() -> None:
@@ -520,11 +541,13 @@ async def run_hunt_stream(
                 if capped:
                     emit_stat(
                         Stat(
-                            kind="classification",
+                            kind="candidate",
+                            source=url_sources.get(url, ""),
                             url=url,
-                            candidate_status="candidate_limit",
+                            candidate_status="limit_reached",
                             reason="max_candidates_reached",
                             param=name,
+                            priority=priority.label,
                         )
                     )
                     continue
@@ -578,9 +601,11 @@ async def run_hunt_stream(
             emit_stat(
                 Stat(
                     kind="scan",
+                    source="active-fuzz" if cand.synthetic else url_sources.get(cand.url, ""),
                     url=cand.url,
                     param=cand.param or "",
                     scan_status="scanning",
+                    synthetic=cand.synthetic,
                 )
             )
             # A transport failure on one candidate is non-fatal: count it and
@@ -596,19 +621,23 @@ async def run_hunt_stream(
                 emit_stat(
                     Stat(
                         kind="scan",
+                        source="active-fuzz" if cand.synthetic else url_sources.get(cand.url, ""),
                         url=cand.url,
                         param=cand.param or "",
                         scan_status="unreachable",
                         reason=str(exc),
+                        synthetic=cand.synthetic,
                     )
                 )
                 continue
             emit_stat(
                 Stat(
                     kind="scan",
+                    source="active-fuzz" if cand.synthetic else url_sources.get(cand.url, ""),
                     url=cand.url,
                     param=cand.param or "",
                     scan_status="completed",
+                    synthetic=cand.synthetic,
                 )
             )
             for finding in group:
