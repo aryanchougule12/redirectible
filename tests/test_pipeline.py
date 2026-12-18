@@ -222,9 +222,10 @@ async def test_candidate_limit_is_visible_but_not_counted_as_admitted() -> None:
     candidate_events = [stat for stat in stats if stat.kind == "candidate"]
     assert sum(stat.candidate_status == "queued" for stat in candidate_events) == 1
     assert sum(stat.candidate_status == "limit_reached" for stat in candidate_events) == 1
-    assert next(stat for stat in candidate_events if stat.candidate_status == "limit_reached").reason == (
-        "max_candidates_reached"
+    limited = next(
+        stat for stat in candidate_events if stat.candidate_status == "limit_reached"
     )
+    assert limited.reason == "max_candidates_reached"
 
 
 async def test_url_from_two_sources_is_scanned_once() -> None:
