@@ -711,7 +711,11 @@ async def test_crawler_discovers_in_scope_redirect_location_without_following_of
                     text="",
                 )
             if "/login" in url:
-                return ProbeResponse(status_code=200, headers={"content-type": "text/html"}, text="<html></html>")
+                return ProbeResponse(
+                    status_code=200,
+                    headers={"content-type": "text/html"},
+                    text="<html></html>",
+                )
             return ProbeResponse(status_code=200, headers={}, text="")
 
     fetcher = RedirectFetcher()
@@ -722,7 +726,10 @@ async def test_crawler_discovers_in_scope_redirect_location_without_following_of
         "https://redirect.test/start",
         "https://redirect.test/login?next=/dashboard",
     ]
-    assert all(h is not None and h.get("User-Agent", "").startswith("redirectible/") for h in fetcher.headers)
+    assert all(
+        headers is not None and headers.get("User-Agent", "").startswith("redirectible/")
+        for headers in fetcher.headers
+    )
 
 
 async def test_crawler_never_follows_an_offscope_redirect_location() -> None:
@@ -788,9 +795,15 @@ async def test_crawler_uses_separate_robots_policy_for_each_origin() -> None:
                 return ProbeResponse(
                     status_code=200,
                     headers={"content-type": "text/html"},
-                    text='<a href="https://api.example.com/private">private</a>',
+                    text=(
+                        '<a href="https://api.example.com/private">private</a>'
+                    ),
                 )
-            return ProbeResponse(status_code=200, headers={"content-type": "text/html"}, text="<html></html>")
+            return ProbeResponse(
+                status_code=200,
+                headers={"content-type": "text/html"},
+                text="<html></html>",
+            )
 
     fetcher = PerOriginRobotsFetcher()
     scope = Scope.resolve("example.com", include_subdomains=True)
@@ -849,7 +862,11 @@ async def test_crawler_ignores_non_html_error_and_binary_responses() -> None:
                     headers={"content-type": "image/png"},
                     text='<a href="/should-not-crawl">x</a>',
                 )
-            return ProbeResponse(status_code=404, headers={"content-type": "text/html"}, text='<a href="/also-no">x</a>')
+            return ProbeResponse(
+                status_code=404,
+                headers={"content-type": "text/html"},
+                text='<a href="/also-no">x</a>',
+            )
 
     source = CrawlSource(TypedFetcher(), start_url="https://typed.test/")
     got = [url async for url in source.urls(Scope.resolve("typed.test"))]
