@@ -28,6 +28,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from pydantic import BaseModel
 
+from .verify import Tier
+
 if TYPE_CHECKING:  # pragma: no cover - typing only, no runtime import cycle
     from .finding import Finding
 
@@ -151,7 +153,7 @@ def classify_impact(finding: Finding) -> Impact:
     #    observed at the exact canary path, and the finding is marked L4.
     hit = finding.canary_hit
     valid_canary_evidence = (
-        finding.confidence_tier.value >= 4
+        finding.confidence_tier >= Tier.L4_OOB_PROVEN
         and finding.canary_seen
         and bool(finding.canary_nonce)
         and hit is not None
