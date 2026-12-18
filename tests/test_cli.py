@@ -60,6 +60,64 @@ def test_version(runner: CliRunner) -> None:
     assert res.stdout.strip() == _v("redirectible")
 
 
+def _record_run_web(monkeypatch: pytest.MonkeyPatch) -> list[tuple[int, bool]]:
+    """Stub ``run_web`` so no server starts; return the list it records into."""
+    import redirectible.web as web
+
+    calls: list[tuple[int, bool]] = []
+
+    def fake(port: int = 8090, *, open_browser: bool = True) -> None:
+        calls.append((port, open_browser))
+
+    monkeypatch.setattr(web, "run_web", fake)
+    return calls
+
+
+def test_bare_invocation_starts_dashboard(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Bare `redirectible` (no subcommand) runs the dashboard on the default
+    # port, opening a browser by default. run_web is stubbed so no server starts.
+    calls = _record_run_web(monkeypatch)
+    res = runner.invoke(cli.app, [])
+    assert res.exit_code == 0
+    assert calls == [(8090, True)]
+
+
+def test_no_open_flag_passes_open_browser_false(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = _record_run_web(monkeypatch)
+    res = runner.invoke(cli.app, ["--no-open", "--port", "9000"])
+    assert res.exit_code == 0
+    assert calls == [(9000, False)]
+
+
+def test_subcommand_does_not_start_the_server(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A real subcommand dispatches to its command; the root callback must not
+    # start the dashboard. version still prints normally.
+    calls = _record_run_web(monkeypatch)
+    res = runner.invoke(cli.app, ["version"])
+    assert res.exit_code == 0
+    assert calls == []
+    from importlib.metadata import version as _v
+
+    assert res.stdout.strip() == _v("redirectible")
+
+
+def test_web_command_forwards_open_browser(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # `redirectible web` behaves like the bare invocation: opens a browser by
+    # default, and --no-open turns it off.
+    calls = _record_run_web(monkeypatch)
+    assert runner.invoke(cli.app, ["web"]).exit_code == 0
+    assert runner.invoke(cli.app, ["web", "--no-open"]).exit_code == 0
+    assert calls == [(8090, True), (8090, False)]
+
+
 def test_scan_lab_produces_findings_and_bundle(
     runner: CliRunner, lab_target: _CountingTarget, tmp_path: Path
 ) -> None:
