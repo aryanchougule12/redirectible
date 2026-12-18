@@ -493,8 +493,12 @@ async def test_sink_dangerous_is_only_a_candidate_without_browser_proof() -> Non
     assert finding.confidence_tier == Tier.L1_HEADER
     assert finding.surface == "js_sink"
     assert finding.dangerous is False
+    assert finding.script_execution_candidate is True
     assert finding.script_execution_confirmed is False
     assert finding.severity is Severity.MEDIUM
+    assert finding.impact is not None
+    assert finding.impact.category.value == "client_side_exec"
+    assert finding.impact.proven is False
 
 
 async def test_sink_dangerous_requires_a_fresh_browser_execution_marker() -> None:
@@ -508,8 +512,12 @@ async def test_sink_dangerous_requires_a_fresh_browser_execution_marker() -> Non
     finding = findings[0]
     assert finding.confidence_tier == Tier.L3_BROWSER
     assert finding.dangerous is True
+    assert finding.script_execution_candidate is True
     assert finding.script_execution_confirmed is True
     assert finding.severity is Severity.CRITICAL
+    assert finding.impact is not None
+    assert finding.impact.category.value == "client_side_exec"
+    assert finding.impact.proven is True
     assert finding.reproduced is True
     assert len(observed_markers) >= 2
     assert len(set(observed_markers)) == len(observed_markers)

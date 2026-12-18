@@ -80,6 +80,8 @@ class Finding(BaseModel):
     canary_hit: dict[str, Any] | None = None
     final_host: str | None = None
     dangerous: bool = False
+    #: A dangerous-scheme value was reflected into a client-side script sink.
+    script_execution_candidate: bool = False
     #: True only when a per-probe DOM marker was observed executing in a browser.
     script_execution_confirmed: bool = False
     severity: Severity

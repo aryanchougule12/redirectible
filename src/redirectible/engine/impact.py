@@ -123,17 +123,26 @@ def classify_impact(finding: Finding) -> Impact:
     """Derive the concrete impact of *finding*, honest about what was proven."""
     oauth_flow = detect_oauth_flow(finding.target)
 
-    # 1. Browser-confirmed dangerous-scheme execution in a client-side sink.
-    if finding.dangerous:
+    # 1. Client-side execution risk, with browser proof kept explicit.
+    if finding.dangerous or finding.script_execution_candidate:
+        execution_confirmed = finding.dangerous or finding.script_execution_confirmed
         return Impact(
             category=ImpactClass.CLIENT_SIDE_EXEC,
-            proven=finding.confirmed,
+            proven=execution_confirmed,
             cwe=CWE_XSS,
             oauth_flow=oauth_flow,
-            headline="Client-side code execution",
+            headline=(
+                "Client-side code execution"
+                if execution_confirmed
+                else "Potential client-side code execution (browser verification required)"
+            ),
             detail=(
-                "A dangerous-scheme payload reaches a client-side sink, so the "
-                "browser executes attacker-controlled script."
+                "A unique DOM marker was observed after the browser processed the "
+                "JavaScript navigation sink, confirming script execution."
+                if execution_confirmed
+                else "A dangerous-scheme value was reflected into a JavaScript navigation "
+                "sink. Static extraction alone does not prove execution; a real browser "
+                "must observe the per-probe DOM marker before this is reported as XSS."
             ),
         )
 

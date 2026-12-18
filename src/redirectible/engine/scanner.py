@@ -547,6 +547,7 @@ class Scanner:
             canary_hit=best_v.canary_hit,
             final_host=best_v.final_host,
             dangerous=xss,
+            script_execution_candidate=_is_script_sink_candidate(best_v),
             script_execution_confirmed=xss,
             severity=severity,
             reproduced=reproduced,
