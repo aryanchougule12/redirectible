@@ -36,7 +36,7 @@ from ..detect import extract_targets
 from ..differential.browser import resolve_origin
 from ..differential.origin import Origin, normalize_host
 from .chain import ChainResult, StopReason, resolve_chain
-from .inject import QUERY, Injection
+from .inject import QUERY, Injection, ProbeRequest
 from .probe import Fetcher
 
 
@@ -70,7 +70,7 @@ class BrowserResult:
 
 #: A browser check: navigate the URL, report where it ended up. Injected by the
 #: scanner so the optional Playwright dependency stays out of the core engine.
-BrowserCheck = Callable[[str], Awaitable[BrowserResult]]
+BrowserCheck = Callable[[ProbeRequest], Awaitable[BrowserResult]]
 
 
 @dataclass
@@ -195,7 +195,13 @@ async def verify(
     browser_divergence = False
     browser_landed_on_canary = False
     if browser_check is not None:
-        result = await browser_check(payload_url)
+        browser_request = ProbeRequest(
+            url=payload_req.url,
+            method=payload_req.method,
+            headers=_merge_headers(headers, payload_req.headers) or {},
+            body=payload_req.body,
+        )
+        result = await browser_check(browser_request)
         l3_outcome = result.outcome
         if result.outcome == L3Outcome.PASSED and result.final_host is not None:
             browser_final_host = normalize_host(result.final_host)
