@@ -349,6 +349,8 @@ async def test_index_is_served() -> None:
     assert "redirectible" in resp.text
     assert '<script src="/dashboard.js" defer></script>' in resp.text
     assert "<script>" not in resp.text
+    assert 'data-view="candidates">Candidate inventory' in resp.text
+    assert 'id="candidate-rows"' in resp.text
 
 
 async def test_dashboard_javascript_is_served_as_same_origin_asset() -> None:
@@ -419,6 +421,22 @@ async def test_websocket_streams_confirmed_findings_live() -> None:
     assert all(f["url"] and f["source"] for f in urls)
     assert all(_HOST in f["url"] for f in urls)
     assert kinds.index("url") < kinds.index("finished")
+
+    # Candidate inventory receives only candidates admitted to the bounded
+    # scan queue, plus explicit candidate-limit outcomes.
+    queued_candidates = [
+        f for f in frames
+        if f["type"] == "candidate" and f["candidate_status"] == "queued"
+    ]
+    assert queued_candidates
+    assert all(f["url"] and f["param"] and f["source"] for f in queued_candidates)
+    assert all(f["priority"] for f in queued_candidates)
+    scanned_pairs = {
+        (f["url"], f["param"])
+        for f in frames
+        if f["type"] == "scan" and f["scan_status"] == "scanning"
+    }
+    assert all((f["url"], f["param"]) in scanned_pairs for f in queued_candidates)
     # The started frame carried the effective scope for the dashboard header.
     started = frames[0]
     assert started["config"]["scope"]
@@ -432,6 +450,26 @@ async def test_websocket_streams_confirmed_findings_live() -> None:
     assert sample["detail"]["payload"]
     assert sample["detail"]["poc"], "confirmed findings carry their poc.md content"
     assert sample["detail"]["chain"]
+
+
+def test_stat_frame_preserves_candidate_metadata() -> None:
+    stat = Stat(
+        kind="candidate",
+        source="crawl",
+        url="https://trusted.com/go?next=/account",
+        candidate_status="queued",
+        reason="observed_parameter",
+        param="next",
+        priority="auth",
+        synthetic=False,
+    )
+    frame = stat_frame(stat)
+    assert frame["type"] == "candidate"
+    assert frame["source"] == "crawl"
+    assert frame["candidate_status"] == "queued"
+    assert frame["param"] == "next"
+    assert frame["priority"] == "auth"
+    assert frame["synthetic"] is False
 
 
 async def test_finished_frame_reports_recon_totals() -> None:
