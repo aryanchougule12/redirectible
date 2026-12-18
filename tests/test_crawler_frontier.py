@@ -10,7 +10,6 @@ from urllib.parse import urlsplit
 
 from redirectible.detect import ProbeResponse
 from redirectible.discovery.active import CrawlSource
-from redirectible.engine.probe import Fetcher
 from redirectible.engine.scope import Scope
 
 
