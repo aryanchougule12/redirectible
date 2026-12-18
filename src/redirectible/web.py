@@ -783,6 +783,17 @@ const SOURCES = __SOURCE_KEYS__;
 const PASSIVE_SOURCE_KEYS = new Set(["w", "cc", "urlscan", "otx"]);
 const $ = (id) => document.getElementById(id);
 
+window.addEventListener("error", (event) => {
+  const message = event && event.message ? event.message : "unknown runtime error";
+  $("client-status").textContent = "client: error";
+  setStatus("Dashboard JavaScript error: " + message, true);
+});
+window.addEventListener("unhandledrejection", (event) => {
+  const reason = event && "reason" in event ? String(event.reason) : "unknown rejection";
+  $("client-status").textContent = "client: error";
+  setStatus("Dashboard async error: " + reason, true);
+});
+
 let ws = null, startTime = 0, findings = [], timer = null;
 let runState = "idle";
 let urlTotal = 0;
