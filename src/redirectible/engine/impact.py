@@ -189,7 +189,7 @@ def classify_impact(finding: Finding) -> Impact:
             proven=False,
             cwe=CWE_OPEN_REDIRECT,
             oauth_flow=oauth_flow,
-            headline="OAuth code / token theft (manual verification required)",
+            headline="OAuth code / token exposure risk (manual verification required)",
             detail=(
                 "The redirect lands off-site at an OAuth/OIDC return parameter. A "
                 "live authorization flow would append the code or token to the "
@@ -203,7 +203,7 @@ def classify_impact(finding: Finding) -> Impact:
             proven=False,
             cwe=CWE_OPEN_REDIRECT,
             oauth_flow=oauth_flow,
-            headline="Token / session leak (manual verification required)",
+            headline="Token / session exposure risk (manual verification required)",
             detail=(
                 "The redirect lands off-site at an SSO/return parameter that can "
                 "carry a session token or SAML assertion. No credential was seen "
