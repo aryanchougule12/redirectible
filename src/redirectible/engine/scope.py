@@ -152,7 +152,7 @@ class Scope:
         target: str,
         *,
         exact_host: bool = False,
-        include_subdomains: bool = True,
+        include_subdomains: bool = False,
     ) -> Scope:
         """Lock scope for a hunt from a bare host (the recon entry point).
 
@@ -180,9 +180,8 @@ class Scope:
         are never in a ``bbc.com`` scope. ``bbc.co.uk`` is a registrable apex
         (not a subdomain of ``co.uk``), so it gets its own subtree.
 
-        *include_subdomains* is accepted for backward compatibility and ignored:
-        the subtree it used to opt into is now the default. Pass *exact_host* to
-        opt out.
+        ``exact_host=True`` overrides ``include_subdomains=True`` and
+        keeps the scope narrow.
         """
         del include_subdomains  # deprecated no-op: subtree scope is the default
         host = target_host(target)
@@ -192,9 +191,9 @@ class Scope:
         # not, so other-port candidates of the same host are out of scope.
         port = _explicit_port(target)
         registrable = Origin("https", host).registrable_domain
-        if exact_host or is_ip_or_loopback(host) or registrable is None:
-            # Narrow opt-out, an IP/loopback, or no registrable domain: lock to
-            # exactly this host -- never widen an IP or an unbounded suffix.
+        if exact_host or not include_subdomains or is_ip_or_loopback(host) or registrable is None:
+            # Exact-host default, explicit exact-host override, IP/loopback, and
+            # unknown suffixes always remain narrow.
             return cls(exact=frozenset({host}), port=port)
         # A leading `www.` is the canonical apex alias: `www.bbc.com` means the
         # same site as `bbc.com`, so widen it to the whole registrable domain
