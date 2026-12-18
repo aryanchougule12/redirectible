@@ -19,10 +19,35 @@ _ACCEPT = "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.1"
 DEFAULT_MAX_URLS = 20000
 DEFAULT_MAX_RESPONSE_BYTES = 2_000_000
 DEFAULT_MAX_LINKS_PER_PAGE = 1000
+DEFAULT_MAX_REFERENCES = 100_000
 
-# A None link list means the URL passed authorization and is ready to be emitted;
+
+@dataclass(frozen=True)
+class CrawlEvent:
+    """Read-only crawler lifecycle telemetry for the live dashboard.
+
+    Reference events describe links found in a parent page, including links
+    refused by scope or robots. Crawl events describe whether a referenced URL
+    was eligible, fetched, expanded, or stopped. Emitting an event never grants
+    permission to fetch the URL.
+    """
+
+    kind: str
+    url: str
+    depth: int
+    parent_url: str | None = None
+    scope_status: str = "in_scope"
+    crawl_status: str = "queued"
+    reason: str = ""
+    http_status: int | None = None
+    content_type: str = ""
+    links_found: int = 0
+    reference_type: str = "navigation"
+
+
+# A None link list means authorization completed and the URL is ready to emit;
 # a list (possibly empty) means its page expansion has completed.
-_CrawlTaskResult = tuple[str, int, bool, list[str] | None]
+_CrawlTaskResult = tuple[str, int, str | None, bool, list[str] | None]
 
 
 def normalize_url(url: str) -> str | None:
@@ -99,6 +124,8 @@ class CrawlSource:
     on_offscope: Callable[[str, str], None] | None = None
     max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES
     max_links_per_page: int = DEFAULT_MAX_LINKS_PER_PAGE
+    max_references: int = DEFAULT_MAX_REFERENCES
+    on_event: Callable[[CrawlEvent], None] | None = None
     render_degraded: bool = field(default=False, init=False)
 
     def __post_init__(self) -> None:
@@ -112,6 +139,8 @@ class CrawlSource:
             raise ValueError("max_response_bytes must be at least 1")
         if self.max_links_per_page < 1:
             raise ValueError("max_links_per_page must be at least 1")
+        if self.max_references < 1:
+            raise ValueError("max_references must be at least 1")
 
     def _start(self, scope: ScopeView) -> str:
         raw = self.start_url or f"https://{scope.query_domain}/"
@@ -124,41 +153,42 @@ class CrawlSource:
     def _headers() -> dict[str, str]:
         return {"User-Agent": _USER_AGENT, "Accept": _ACCEPT}
 
-    async def _robots(self, origin: str) -> RobotFileParser:
-        """Fetch a robots policy; uncertain failures deny crawling for this origin.
+    def _emit(self, event: CrawlEvent) -> None:
+        """Publish bounded, read-only crawl telemetry when a consumer is attached."""
+        if self.on_event is not None:
+            self.on_event(event)
+
+    async def _robots(self, origin: str) -> tuple[RobotFileParser, str]:
+        """Fetch one robots policy and retain why it permits or denies crawling.
 
         404/410 mean no robots resource is published and therefore allow crawling.
         401/403 deny all. Network errors, redirects and other unsuccessful
-        statuses fail closed to avoid silently bypassing an unknown policy.
+        statuses fail closed; the reason is surfaced to the dashboard.
         """
         try:
             response = await self.fetcher.fetch(
                 urljoin(origin, "/robots.txt"), headers=self._headers()
             )
         except ProbeError:
-            return _deny_all_robots()
+            return _deny_all_robots(), "robots_unavailable_fail_closed"
 
         if response.status_code in {404, 410}:
-            return _allow_all_robots()
+            return _allow_all_robots(), "robots_not_published"
         if response.status_code in {401, 403}:
-            return _deny_all_robots()
+            return _deny_all_robots(), "robots_forbidden"
         if not 200 <= response.status_code < 300:
-            return _deny_all_robots()
+            return _deny_all_robots(), "robots_unavailable_fail_closed"
 
         parser = RobotFileParser()
         parser.parse(response.text.splitlines())
-        return parser
+        return parser, "robots_policy"
 
     async def _robots_for(
         self,
         url: str,
-        cache: dict[str, asyncio.Task[RobotFileParser]],
-    ) -> RobotFileParser:
-        """Return one shared robots lookup task per origin.
-
-        Creating the task before the first await prevents concurrent workers
-        from issuing duplicate robots.txt requests for the same origin.
-        """
+        cache: dict[str, asyncio.Task[tuple[RobotFileParser, str]]],
+    ) -> tuple[RobotFileParser, str]:
+        """Return one shared robots lookup task per origin."""
         origin = _origin(url)
         task = cache.get(origin)
         if task is None:
@@ -166,17 +196,32 @@ class CrawlSource:
             cache[origin] = task
         return await task
 
+    async def _request_decision(
+        self,
+        url: str,
+        scope: ScopeView,
+        robots_cache: dict[str, asyncio.Task[tuple[RobotFileParser, str]]],
+    ) -> tuple[bool, str]:
+        normalized = normalize_url(url)
+        if normalized is None:
+            return False, "invalid_url"
+        if not scope.allows(normalized):
+            return False, "outside_configured_scope"
+        policy, policy_reason = await self._robots_for(normalized, robots_cache)
+        if not policy.can_fetch(_USER_AGENT, normalized):
+            if policy_reason == "robots_unavailable_fail_closed":
+                return False, policy_reason
+            return False, "robots_disallow"
+        return True, policy_reason
+
     async def _request_allowed(
         self,
         url: str,
         scope: ScopeView,
-        robots_cache: dict[str, asyncio.Task[RobotFileParser]],
+        robots_cache: dict[str, asyncio.Task[tuple[RobotFileParser, str]]],
     ) -> bool:
-        normalized = normalize_url(url)
-        if normalized is None or not scope.allows(normalized):
-            return False
-        policy = await self._robots_for(normalized, robots_cache)
-        return policy.can_fetch(_USER_AGENT, normalized)
+        allowed, _reason = await self._request_decision(url, scope, robots_cache)
+        return allowed
 
     async def _rendered_links(
         self,
@@ -199,27 +244,86 @@ class CrawlSource:
     async def _page_links(
         self,
         url: str,
+        depth: int,
+        parent_url: str | None,
         scope: ScopeView,
-        robots_cache: dict[str, asyncio.Task[RobotFileParser]],
+        robots_cache: dict[str, asyncio.Task[tuple[RobotFileParser, str]]],
     ) -> list[str]:
-        """Fetch one page and return redirect destinations or parsed page links."""
+        """Fetch one authorized page and report exactly how expansion ended."""
+        self._emit(
+            CrawlEvent(
+                kind="crawl",
+                url=url,
+                depth=depth,
+                parent_url=parent_url,
+                crawl_status="fetching",
+            )
+        )
         try:
             response = await self.fetcher.fetch(url, headers=self._headers())
-        except ProbeError:
+        except ProbeError as exc:
+            self._emit(
+                CrawlEvent(
+                    kind="crawl",
+                    url=url,
+                    depth=depth,
+                    parent_url=parent_url,
+                    crawl_status="fetch_failed",
+                    reason=f"transport_error: {exc}",
+                )
+            )
             return []
 
         response_headers = {key.lower(): value for key, value in response.headers.items()}
+        content_type = response_headers.get("content-type", "").split(";", 1)[0].strip().lower()
         location = response_headers.get("location")
         if 300 <= response.status_code < 400:
-            return [location] if location else []
+            links = [location] if location else []
+            self._emit(
+                CrawlEvent(
+                    kind="crawl",
+                    url=url,
+                    depth=depth,
+                    parent_url=parent_url,
+                    crawl_status="redirect_response" if links else "redirect_without_location",
+                    reason="location_header" if links else "missing_location_header",
+                    http_status=response.status_code,
+                    content_type=content_type,
+                    links_found=len(links),
+                )
+            )
+            return links
         if not 200 <= response.status_code < 300 or response.status_code == 204:
+            self._emit(
+                CrawlEvent(
+                    kind="crawl",
+                    url=url,
+                    depth=depth,
+                    parent_url=parent_url,
+                    crawl_status="http_error",
+                    reason=f"http_{response.status_code}",
+                    http_status=response.status_code,
+                    content_type=content_type,
+                )
+            )
             return []
 
         body = response.text
         if len(body.encode("utf-8", "replace")) > self.max_response_bytes:
+            self._emit(
+                CrawlEvent(
+                    kind="crawl",
+                    url=url,
+                    depth=depth,
+                    parent_url=parent_url,
+                    crawl_status="response_too_large",
+                    reason="max_response_bytes_exceeded",
+                    http_status=response.status_code,
+                    content_type=content_type,
+                )
+            )
             return []
 
-        content_type = response_headers.get("content-type", "").split(";", 1)[0].strip().lower()
         if content_type in {"application/json", "text/json"} or content_type.endswith("+json"):
             raw_links = extract_json_links(body, max_links=self.max_links_per_page)
         elif content_type in {"text/html", "application/xhtml+xml"}:
@@ -233,53 +337,145 @@ class CrawlSource:
             else:
                 raw_links = []
         else:
-            raw_links = []
+            self._emit(
+                CrawlEvent(
+                    kind="crawl",
+                    url=url,
+                    depth=depth,
+                    parent_url=parent_url,
+                    crawl_status="unsupported_content_type",
+                    reason="response_not_html_or_json",
+                    http_status=response.status_code,
+                    content_type=content_type,
+                )
+            )
+            return []
 
         if self.render:
             raw_links.extend(await self._rendered_links(url, scope, robots_cache))
-        return raw_links[: self.max_links_per_page]
+        links = raw_links[: self.max_links_per_page]
+        self._emit(
+            CrawlEvent(
+                kind="crawl",
+                url=url,
+                depth=depth,
+                parent_url=parent_url,
+                crawl_status="expanded" if links else "expanded_no_links",
+                reason="" if links else "no_navigation_links_found",
+                http_status=response.status_code,
+                content_type=content_type,
+                links_found=len(links),
+            )
+        )
+        return links
 
     async def _authorize_candidate(
         self,
         url: str,
         depth: int,
+        parent_url: str | None,
         scope: ScopeView,
-        robots_cache: dict[str, asyncio.Task[RobotFileParser]],
+        robots_cache: dict[str, asyncio.Task[tuple[RobotFileParser, str]]],
     ) -> _CrawlTaskResult:
-        allowed = await self._request_allowed(url, scope, robots_cache)
-        return (url, depth, allowed, None)
+        allowed, reason = await self._request_decision(url, scope, robots_cache)
+        self._emit(
+            CrawlEvent(
+                kind="crawl",
+                url=url,
+                depth=depth,
+                parent_url=parent_url,
+                crawl_status="robots_allowed" if allowed else "robots_blocked",
+                reason=reason,
+            )
+        )
+        return (url, depth, parent_url, allowed, None)
 
     async def _expand_candidate(
         self,
         url: str,
         depth: int,
+        parent_url: str | None,
         scope: ScopeView,
-        robots_cache: dict[str, asyncio.Task[RobotFileParser]],
+        robots_cache: dict[str, asyncio.Task[tuple[RobotFileParser, str]]],
     ) -> _CrawlTaskResult:
-        links = await self._page_links(url, scope, robots_cache)
-        return (url, depth, True, links)
+        links = await self._page_links(url, depth, parent_url, scope, robots_cache)
+        return (url, depth, parent_url, True, links)
 
     async def urls(self, scope: ScopeView) -> AsyncIterator[str]:
         start = self._start(scope)
         if not scope.allows(start):
             return
 
-        robots_cache: dict[str, asyncio.Task[RobotFileParser]] = {}
+        robots_cache: dict[str, asyncio.Task[tuple[RobotFileParser, str]]] = {}
         scheduled: set[str] = {start}
         offscope_seen: set[str] = set()
-        frontier: deque[tuple[str, int]] = deque([(start, 0)])
+        emitted_edges: set[tuple[str | None, str]] = set()
+        frontier: deque[tuple[str, int, str | None]] = deque([(start, 0, None)])
         active: set[asyncio.Task[_CrawlTaskResult]] = set()
+        reference_count = 0
+        reference_limit_reported = False
+
+        def record_reference(
+            url: str,
+            parent_url: str | None,
+            depth: int,
+            *,
+            scope_status: str,
+            crawl_status: str,
+            reason: str = "",
+        ) -> None:
+            nonlocal reference_count, reference_limit_reported
+            edge = (parent_url, url)
+            if edge in emitted_edges:
+                return
+            emitted_edges.add(edge)
+            if reference_count >= self.max_references:
+                if not reference_limit_reported:
+                    reference_limit_reported = True
+                    self._emit(
+                        CrawlEvent(
+                            kind="crawl",
+                            url=url,
+                            depth=depth,
+                            parent_url=parent_url,
+                            crawl_status="reference_limit",
+                            reason=f"max_references={self.max_references}",
+                        )
+                    )
+                return
+            reference_count += 1
+            self._emit(
+                CrawlEvent(
+                    kind="reference",
+                    url=url,
+                    depth=depth,
+                    parent_url=parent_url,
+                    scope_status=scope_status,
+                    crawl_status=crawl_status,
+                    reason=reason,
+                )
+            )
+
+        record_reference(
+            start,
+            None,
+            0,
+            scope_status="in_scope",
+            crawl_status="queued",
+            reason="crawl_seed",
+        )
 
         try:
             while frontier or active:
                 # Keep the worker pool continuously full. New links are appended
-                # immediately when their parent finishes, not after a full BFS
-                # level barrier.
+                # immediately when an individual parent finishes.
                 while frontier and len(active) < self.concurrency:
-                    url, depth = frontier.popleft()
+                    url, depth, parent_url = frontier.popleft()
                     active.add(
                         asyncio.create_task(
-                            self._authorize_candidate(url, depth, scope, robots_cache)
+                            self._authorize_candidate(
+                                url, depth, parent_url, scope, robots_cache
+                            )
                         )
                     )
 
@@ -291,23 +487,34 @@ class CrawlSource:
                 )
                 completed = sorted(
                     (task.result() for task in done),
-                    key=lambda result: (result[1], result[0], result[3] is not None),
+                    key=lambda result: (result[1], result[0], result[4] is not None),
                 )
 
-                for url, depth, allowed, raw_links in completed:
+                for url, depth, parent_url, allowed, raw_links in completed:
                     if not allowed:
                         continue
 
                     if raw_links is None:
                         # Emit after scope + robots checks, before page expansion,
-                        # so downstream streaming consumers can work immediately.
+                        # so downstream candidate classification can start early.
                         yield url
                         if self.max_depth is None or depth < self.max_depth:
                             active.add(
                                 asyncio.create_task(
                                     self._expand_candidate(
-                                        url, depth, scope, robots_cache
+                                        url, depth, parent_url, scope, robots_cache
                                     )
+                                )
+                            )
+                        else:
+                            self._emit(
+                                CrawlEvent(
+                                    kind="crawl",
+                                    url=url,
+                                    depth=depth,
+                                    parent_url=parent_url,
+                                    crawl_status="depth_limit",
+                                    reason="max_depth_reached_without_expansion",
                                 )
                             )
                         continue
@@ -317,23 +524,56 @@ class CrawlSource:
                         resolved = normalize_url(urljoin(url, raw))
                         if resolved is None:
                             continue
+
                         if not scope.allows(resolved):
+                            record_reference(
+                                resolved,
+                                url,
+                                next_depth,
+                                scope_status="out_of_scope",
+                                crawl_status="not_crawled",
+                                reason="outside_configured_scope",
+                            )
                             if self.on_offscope is not None and resolved not in offscope_seen:
                                 offscope_seen.add(resolved)
                                 self.on_offscope(resolved, url)
                             continue
 
                         if resolved in scheduled:
+                            record_reference(
+                                resolved,
+                                url,
+                                next_depth,
+                                scope_status="in_scope",
+                                crawl_status="already_scheduled",
+                                reason="duplicate_url",
+                            )
                             continue
-                        # Reserve the URL budget at enqueue time so a page with a
-                        # huge link set cannot create an unbounded frontier.
+
+                        # The URL cap limits crawl scheduling, not reference
+                        # visibility. Continue recording links as budget-limited.
                         if len(scheduled) >= self.max_urls:
-                            break
+                            record_reference(
+                                resolved,
+                                url,
+                                next_depth,
+                                scope_status="in_scope",
+                                crawl_status="url_limit",
+                                reason="max_urls_reached",
+                            )
+                            continue
+
                         scheduled.add(resolved)
-                        frontier.append((resolved, next_depth))
+                        record_reference(
+                            resolved,
+                            url,
+                            next_depth,
+                            scope_status="in_scope",
+                            crawl_status="queued",
+                        )
+                        frontier.append((resolved, next_depth, url))
         finally:
-            # A downstream consumer may stop early (for example, scanner
-            # backpressure or cancellation). Do not leave crawler tasks running.
+            # A downstream consumer may stop early. Do not leave crawler tasks running.
             pending = list(active)
             for task in pending:
                 task.cancel()
