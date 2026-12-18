@@ -73,15 +73,28 @@ async def browser_check(
             try:
                 page = await browser.new_page()
                 first_request = True
+                initial_parts = urlsplit(request.url)
+                initial_origin = (
+                    initial_parts.scheme.lower(),
+                    (initial_parts.hostname or "").lower(),
+                    initial_parts.port,
+                )
+                injected_header_names = {name.lower() for name in request.headers}
 
-                async def replay_initial_request(route: object) -> None:
+                async def replay_probe_request(route: object) -> None:
                     nonlocal first_request
+                    route_request = route.request  # type: ignore[attr-defined]
+                    route_parts = urlsplit(route_request.url)
+                    route_origin = (
+                        route_parts.scheme.lower(),
+                        (route_parts.hostname or "").lower(),
+                        route_parts.port,
+                    )
+                    merged_headers = {
+                        key.lower(): value for key, value in route_request.headers.items()
+                    }
                     if first_request:
                         first_request = False
-                        merged_headers = {
-                            key.lower(): value
-                            for key, value in route.request.headers.items()  # type: ignore[attr-defined]
-                        }
                         merged_headers.update(
                             {key.lower(): value for key, value in request.headers.items()}
                         )
@@ -91,9 +104,18 @@ async def browser_check(
                             post_data=request.body,
                         )
                         return
-                    await route.continue_()  # type: ignore[attr-defined]
 
-                await page.route("**/*", replay_initial_request)
+                    if route_origin != initial_origin:
+                        # Playwright route header overrides can persist over
+                        # redirects. Remove every probe-supplied header from
+                        # cross-origin requests; browser-native headers remain.
+                        for name in injected_header_names:
+                            merged_headers.pop(name, None)
+                    await route.continue_(  # type: ignore[attr-defined]
+                        headers=merged_headers
+                    )
+
+                await page.route("**/*", replay_probe_request)
                 await page.goto(
                     request.url,
                     wait_until="networkidle",
