@@ -83,7 +83,7 @@ def test_post_request_details_are_saved_for_reproduction(tmp_path: Path) -> None
     import base64
 
     from redirectible.engine.finding import Severity
-    from redirectible.report.bundle import _request_http, _repro_sh, write_finding_bundle
+    from redirectible.report.bundle import _repro_sh, _request_http, write_finding_bundle
 
     body = b'{"next":"https://evil.example/nonce"}'
     finding = Finding(
