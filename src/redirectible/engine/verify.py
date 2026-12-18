@@ -195,10 +195,29 @@ async def verify(
     browser_divergence = False
     browser_landed_on_canary = False
     if browser_check is not None:
+        browser_headers = _merge_headers(headers, payload_req.headers) or {}
+        # HTTPX may add authentication/session headers from its cookie jar or
+        # configured auth object after the caller's explicit header mapping.
+        # Carry those names into the browser request so browser_check can skip
+        # an unauthenticated replay rather than silently testing a different
+        # session. It deliberately never forwards those values to Chromium.
+        sensitive_markers = (
+            "authorization",
+            "cookie",
+            "token",
+            "secret",
+            "session",
+            "api-key",
+            "apikey",
+            "credential",
+        )
+        for name, value in resp_payload.request_headers.items():
+            if any(marker in name.lower() for marker in sensitive_markers):
+                browser_headers[name] = value
         browser_request = ProbeRequest(
             url=payload_req.url,
             method=payload_req.method,
-            headers=_merge_headers(headers, payload_req.headers) or {},
+            headers=browser_headers,
             body=payload_req.body,
         )
         result = await browser_check(browser_request)
