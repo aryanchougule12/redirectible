@@ -629,7 +629,7 @@ _INDEX_HTML = """<!DOCTYPE html>
   <h1>redirectible</h1>
   <span class="sub">live open-redirect hunt · localhost only</span>
   <span class="sub" id="scope"></span>
-  <span class="sub" id="client-status" aria-live="polite">client: waiting for JavaScript</span>
+  <span class="sub" id="client-status" aria-live="polite">client: loading /dashboard.js</span>
 </header>
 <main>
   <section id="left">
