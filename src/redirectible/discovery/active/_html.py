@@ -114,13 +114,22 @@ class _HTMLReferences(HTMLParser):
         super().__init__(convert_charrefs=True)
         self.max_links = max_links
         self.navigation: list[str] = []
+        self.navigation_types: list[str] = []
         self.resources: list[str] = []
+        self.resource_types: list[str] = []
         self.all: list[str] = []
         self.script_srcs: list[str] = []
         self._inline_kind: str | None = None
         self._inline_chunks: list[str] = []
 
-    def _add(self, value: str | None, *, navigation: bool = False, resource: bool = False) -> None:
+    def _add(
+        self,
+        value: str | None,
+        *,
+        navigation: bool = False,
+        resource: bool = False,
+        reference_type: str = "navigation",
+    ) -> None:
         if not value:
             return
         if navigation and len(self.navigation) >= self.max_links:
@@ -135,8 +144,10 @@ class _HTMLReferences(HTMLParser):
         self.all.append(candidate)
         if navigation:
             self.navigation.append(candidate)
+            self.navigation_types.append(reference_type)
         if resource:
             self.resources.append(candidate)
+            self.resource_types.append(reference_type)
 
     def _flush_inline(self) -> None:
         if not self._inline_kind:
@@ -144,10 +155,10 @@ class _HTMLReferences(HTMLParser):
         body = "".join(self._inline_chunks)
         if self._inline_kind == "script":
             for value in extract_inline_urls(body, max_urls=self.max_links):
-                self._add(value, navigation=True)
+                self._add(value, navigation=True, reference_type="inline_script")
         elif self._inline_kind == "style":
             for value in _css_urls(body):
-                self._add(value, resource=True)
+                self._add(value, resource=True, reference_type="inline_style_url")
         self._inline_kind = None
         self._inline_chunks = []
 
@@ -159,21 +170,21 @@ class _HTMLReferences(HTMLParser):
         src = values.get("src")
 
         if tag in {"a", "area"}:
-            self._add(href, navigation=True)
+            self._add(href, navigation=True, reference_type="anchor")
         elif tag == "form":
-            self._add(action, navigation=True)
+            self._add(action, navigation=True, reference_type="form_action")
         elif tag in {"iframe", "frame"}:
-            self._add(src, navigation=True)
+            self._add(src, navigation=True, reference_type="frame")
         elif tag == "link" and href:
             rel = set((values.get("rel") or "").lower().split())
             if rel.intersection({"next", "prev"}):
-                self._add(href, navigation=True)
+                self._add(href, navigation=True, reference_type="pagination_link")
             elif rel.intersection({"stylesheet", "preload", "prefetch", "icon", "manifest"}):
-                self._add(href, resource=True)
+                self._add(href, resource=True, reference_type="link_resource")
 
         # External scripts are resources, not HTML pages. JS mining consumes them.
         if tag == "script":
-            self._add(src, resource=True)
+            self._add(src, resource=True, reference_type="script_src")
             if src:
                 if len(self.script_srcs) < self.max_links:
                     self.script_srcs.append(src.strip())
@@ -183,36 +194,44 @@ class _HTMLReferences(HTMLParser):
 
         # Static media and stylesheet references must not enter the page BFS.
         if tag in {"img", "source", "video", "audio", "track", "embed", "object"}:
-            self._add(src, resource=True)
+            self._add(
+                src,
+                resource=True,
+                reference_type="image_src" if tag == "img" else "media_src",
+            )
         if tag in {"video", "img"}:
-            self._add(values.get("poster"), resource=True)
+            self._add(values.get("poster"), resource=True, reference_type="poster")
         srcset = values.get("srcset")
         if srcset:
             for value in _srcset_urls(srcset):
-                self._add(value, resource=True)
+                self._add(value, resource=True, reference_type="srcset")
 
         # Inline event handlers often contain a literal JavaScript navigation.
         for attr_name, attr_value in attrs:
             if attr_name.lower().startswith("on") and attr_value:
                 for literal in extract_inline_urls(attr_value, max_urls=self.max_links):
-                    self._add(literal, navigation=True)
+                    self._add(literal, navigation=True, reference_type="event_handler")
 
         # Common application-specific navigation hints.
         for name in ("data-href", "data-url", "data-link", "data-redirect", "data-target"):
             attribute_value = values.get(name)
             if attribute_value and _url_shaped(attribute_value):
-                self._add(attribute_value, navigation=True)
+                self._add(attribute_value, navigation=True, reference_type=name)
 
         if tag == "meta" and (values.get("http-equiv") or "").strip().lower() == "refresh":
             match = _META_REFRESH_URL.search(values.get("content") or "")
             if match:
-                self._add(match.group(1).strip().strip("'\""), navigation=True)
+                self._add(
+                    match.group(1).strip().strip("'\""),
+                    navigation=True,
+                    reference_type="meta_refresh",
+                )
 
         # Inline style attributes are resource references, not crawl pages.
         style = values.get("style")
         if style:
             for value in _css_urls(style):
-                self._add(value, resource=True)
+                self._add(value, resource=True, reference_type="inline_style_attribute")
 
         if tag == "style":
             self._inline_kind = "style"
@@ -229,7 +248,7 @@ class _HTMLReferences(HTMLParser):
             # Preserve the legacy ability to notice absolute URLs in visible text.
             for match in _ABSOLUTE_TEXT_URL.finditer(data):
                 value = match.group(0).rstrip(_URL_TRAILING)
-                self._add(value, navigation=True)
+                self._add(value, navigation=True, reference_type="absolute_text_url")
 
     def handle_endtag(self, tag: str) -> None:
         if self._inline_kind == tag.lower():
@@ -252,6 +271,39 @@ def extract_navigation_links(html: str, max_links: int = 1000) -> list[str]:
 def extract_resource_links(html: str, max_links: int = 5000) -> list[str]:
     """Return static resources such as scripts, images, stylesheets and media."""
     return _clean(_parse(html, max_links=max_links).resources)
+
+
+def _reference_pairs(
+    urls: list[str], kinds: list[str]
+) -> list[tuple[str, str]]:
+    found: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for url, kind in zip(urls, kinds, strict=True):
+        candidate = url.strip()
+        if not candidate or candidate in seen:
+            continue
+        lowered = candidate.lower()
+        if lowered.startswith(("#", "mailto:", "tel:", "javascript:", "data:", "vbscript:")):
+            continue
+        seen.add(candidate)
+        found.append((candidate, kind))
+    return found
+
+
+def extract_navigation_references(
+    html: str, max_links: int = 1000
+) -> list[tuple[str, str]]:
+    """Return bounded navigation URLs paired with their extraction mechanism."""
+    parser = _parse(html, max_links=max_links)
+    return _reference_pairs(parser.navigation, parser.navigation_types)
+
+
+def extract_resource_references(
+    html: str, max_links: int = 5000
+) -> list[tuple[str, str]]:
+    """Return bounded static-resource URLs paired with their extraction mechanism."""
+    parser = _parse(html, max_links=max_links)
+    return _reference_pairs(parser.resources, parser.resource_types)
 
 
 def extract_links(html: str, max_links: int = 5000) -> list[str]:
