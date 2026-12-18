@@ -383,6 +383,13 @@ The dashboard's **Crawl graph** is a navigable canvas, not a fixed diagram:
   for redirect-like parameter shapes; this is informational only and never
   authorizes a request. The graph distinguishes discovered from fetched and
   expanded URLs.
+- **Candidate inventory** is one row per admitted URL + parameter pair. It
+  shows the discovery source, priority, observed-vs-synthetic provenance,
+  queue/scan state, candidate-limit outcomes, and confirmed finding state.
+  Queue admission is emitted only after the candidate enters the bounded scan
+  queue, so off-scope and robots-blocked reference matches never count as
+  admitted candidates. Search and status filters are available; selecting a row
+  focuses its graph node and matching finding evidence.
 - Scope and robots decisions remain enforced. A robots-blocked or off-scope
   reference is visible for diagnosis but is never fetched by the crawler. The
   reference stream has a separate bounded cap of 100,000 parent→URL edges;
