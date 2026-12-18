@@ -54,6 +54,11 @@ class Finding(BaseModel):
     #: How the payload was injected (``query`` by default; ``path``,
     #: ``body_form``, ``body_json``, ``query:hpp``, ``header:x-forwarded-host``…).
     injection: str = "query"
+    #: Exact initial probe request, with sensitive header values redacted.
+    request_method: str = "GET"
+    request_headers: dict[str, str] = Field(default_factory=dict)
+    #: Base64-encoded initial request body; optional for GET probes.
+    request_body_b64: str | None = None
     #: True when this finding's parameter was *injected* by active-fuzz mode
     #: (not observed in the target's own URLs). The finding is still real -- it
     #: cleared the same ladder + canary -- but reports must label it as
