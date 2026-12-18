@@ -6,9 +6,10 @@
 
 **A parser-differential open-redirect scanner with chain, browser, and independent canary verification.**
 
-`redirectible` finds open redirects by modelling *why* they exist, then confirms
-each one with an independent out-of-band signal — so what it reports has zero
-independently verifiable evidence, with false-positive rates measured against a labelled test corpus.
+`redirectible` finds open redirects by modelling *why* they exist, then
+corroborates candidates with redirect-chain analysis, optional real-browser
+navigation, and independently observed canary hits when a reachable canary is
+configured. False-positive rates are measured against a labelled test corpus.
 
 > ⚠️ **Authorized use only.** This is an active scanner that sends live
 > requests. Use it only against systems you own or are explicitly authorized to
