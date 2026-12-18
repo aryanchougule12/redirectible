@@ -165,7 +165,8 @@ class Scope:
         suffix always remain exact-host scopes. exact_host=True overrides
         include_subdomains=True and keeps the scope narrow. Matching is
         dot-anchored and public-suffix-aware, so lookalike domains are rejected.
-        """        host = target_host(target)
+        """
+        host = target_host(target)
         if not host:
             raise ValueError(f"cannot derive scope: {target!r} has no host")
         # An explicit host:port locks the scope to that port; a bare host does
