@@ -536,6 +536,7 @@ async def _run_hunt(
     max_depth: int | None,
     max_urls: int,
     render: bool,
+    browser: bool,
     rate: float,
     concurrency: int,
     canary: str,
@@ -603,11 +604,17 @@ async def _run_hunt(
             else _scoped(raw, scope, rate=rate, concurrency=concurrency)
         )
         canary_fetcher, canary_host, canary_base = await build_canary(canary, stack)
+        browser_check_fn = None
+        if browser:
+            from .engine.browser_verify import browser_check
+
+            browser_check_fn = browser_check
         scanner = Scanner(
             lab_fetcher=scoped,
             canary_host=canary_host,
             canary_fetcher=canary_fetcher,
             canary_base=canary_base,
+            browser_check=browser_check_fn,
         )
 
         sources: list[UrlSource] = []
@@ -724,6 +731,10 @@ def hunt(
         bool,
         typer.Option("--render", help="Headless-render pages to find JS-injected links."),
     ] = False,
+    browser: Annotated[
+        bool,
+        typer.Option("--browser/--no-browser", help="Verify redirect navigation in Chromium."),
+    ] = False,
     rate: Annotated[
         float, typer.Option("--rate", help="Max requests/second per host.")
     ] = _DEFAULT_RATE,
@@ -804,6 +815,7 @@ def hunt(
             max_depth=max_depth,
             max_urls=max_urls,
             render=render,
+            browser=browser,
             rate=rate,
             concurrency=concurrency,
             canary=canary,
