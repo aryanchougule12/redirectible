@@ -24,7 +24,11 @@ from enum import IntEnum
 from urllib.parse import SplitResult, parse_qsl, unquote, urlsplit
 
 from ..engine.finding import AUTH_PARAMS
-from .param_wordlist import REDIRECT_PARAMS
+from .param_wordlist import (
+    HIGH_PRIORITY_PARAMETER_FAMILIES,
+    REDIRECT_PARAMS,
+    parameter_family,
+)
 
 _WORDLIST = frozenset(name.lower() for name in REDIRECT_PARAMS)
 
@@ -154,7 +158,12 @@ def qualifying_params(url: str) -> list[tuple[str, CandidatePriority]]:
         url_shaped = value_looks_redirecty(value)
         if not (in_wordlist or url_shaped):
             continue
-        if lower in AUTH_PARAMS or auth_path:
+        family = parameter_family(name)
+        if (
+            lower in AUTH_PARAMS
+            or auth_path
+            or family in HIGH_PRIORITY_PARAMETER_FAMILIES
+        ):
             priority = CandidatePriority.AUTH
         elif url_shaped:
             priority = CandidatePriority.URL_SHAPED
