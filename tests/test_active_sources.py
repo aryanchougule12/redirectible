@@ -1024,3 +1024,50 @@ async def test_crawler_skips_oversized_page_body() -> None:
     )
     got = [url async for url in source.urls(Scope.resolve("large.test"))]
     assert got == ["https://large.test/"]
+
+
+async def test_render_request_policy_checks_scope_and_robots_rules() -> None:
+    class RenderPolicyFetcher:
+        async def fetch(
+            self,
+            url: str,
+            headers: Mapping[str, str] | None = None,
+            *,
+            method: str = "GET",
+            body: bytes | None = None,
+        ) -> ProbeResponse:
+            if url.endswith("/robots.txt"):
+                return ProbeResponse(
+                    status_code=200,
+                    headers={},
+                    text="User-agent: redirectible\nDisallow: /blocked\n",
+                )
+            return ProbeResponse(
+                status_code=200,
+                headers={"content-type": "text/html"},
+                text="<html></html>",
+            )
+
+    decisions: dict[str, bool] = {}
+
+    async def fake_renderer(
+        url: str,
+        scope: ScopeView,
+        request_policy: Callable[[str], Awaitable[bool]],
+    ) -> list[str]:
+        decisions["allowed"] = await request_policy("https://render-policy.test/allowed.js")
+        decisions["robots_blocked"] = await request_policy(
+            "https://render-policy.test/blocked.js"
+        )
+        decisions["offscope"] = await request_policy("https://outside.test/script.js")
+        return []
+
+    source = CrawlSource(
+        RenderPolicyFetcher(),
+        start_url="https://render-policy.test/",
+        render=True,
+        renderer=fake_renderer,
+    )
+    _ = [url async for url in source.urls(Scope.resolve("render-policy.test"))]
+
+    assert decisions == {"allowed": True, "robots_blocked": False, "offscope": False}
