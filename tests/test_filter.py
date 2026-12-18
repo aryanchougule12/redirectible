@@ -4,9 +4,64 @@ from __future__ import annotations
 
 from redirectible.discovery.filter import (
     CandidatePriority,
+    qualifying_params,
     select_candidates,
     value_looks_redirecty,
 )
+from redirectible.discovery.param_wordlist import (
+    PARAMETER_GROUPS,
+    REDIRECT_PARAMS,
+    parameter_families,
+    parameter_family,
+)
+
+
+
+
+
+def test_parameter_catalogue_is_case_insensitive_and_deduplicated() -> None:
+    lowered = [name.casefold() for name in REDIRECT_PARAMS]
+    assert len(lowered) == len(set(lowered))
+    assert {"oauth_oidc", "saml_sso", "logout", "framework_navigation",
+            "api_callback", "generic_navigation"} <= set(PARAMETER_GROUPS)
+
+
+def test_parameter_families_classify_contextual_aliases() -> None:
+    assert parameter_family("postLogoutRedirectUri") == "oauth_oidc"
+    assert parameter_family("Relay_State") == "saml_sso"
+    assert parameter_family("returnTo") == "framework_navigation"
+    assert parameter_family("callbackUrl") == "oauth_oidc"
+    assert "api_callback" in parameter_families("callbackUrl")
+    assert parameter_family("unrelated") == "unknown"
+
+
+def test_contextual_parameter_aliases_qualify_and_rank() -> None:
+    matches = qualifying_params(
+        "https://x.test/authorize?post_logout_redirect_uri=/signed-out"
+        "&relay_state=/saml&returnTo=/home&targetUrl=https%3A%2F%2Fother.test%2F"
+    )
+    priorities = {name: priority for name, priority in matches}
+    assert priorities["post_logout_redirect_uri"] is CandidatePriority.AUTH
+    assert priorities["relay_state"] is CandidatePriority.AUTH
+    assert priorities["returnTo"] is CandidatePriority.AUTH  # /authorize context
+    assert priorities["targetUrl"] is CandidatePriority.AUTH  # same endpoint context
+
+
+def test_generic_contextual_alias_is_not_automatically_auth_priority() -> None:
+    matches = qualifying_params("https://x.test/go?returnTo=/home&next_url=/account")
+    priorities = {name: priority for name, priority in matches}
+    assert priorities["returnTo"] is CandidatePriority.WORDLIST
+    assert priorities["next_url"] is CandidatePriority.WORDLIST
+
+
+def test_observed_parameter_catalogue_expansion_does_not_expand_active_synthesis() -> None:
+    from redirectible.discovery.param_wordlist import SYNTH_PARAMS
+
+    # High-volume synthesis remains intentionally narrower than the observed
+    # name catalogue; new aliases are recognized without being injected.
+    assert len(SYNTH_PARAMS) < len(REDIRECT_PARAMS)
+    assert "post_logout_redirect_uri" in REDIRECT_PARAMS
+    assert "post_logout_redirect_uri" not in SYNTH_PARAMS
 
 
 def test_redirect_params_kept_junk_dropped() -> None:
