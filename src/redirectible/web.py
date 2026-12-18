@@ -192,7 +192,7 @@ def _config_payload(config: RunConfig) -> dict[str, Any]:
 
 
 def stat_frame(stat: Stat) -> dict[str, Any]:
-    """A telemetry Stat as a WebSocket frame."""
+    """Serialize pipeline telemetry without dropping crawler provenance."""
     if stat.kind == "source":
         return {"type": "source", "source": stat.source, "urls": stat.source_urls}
     if stat.kind == "url":
@@ -208,6 +208,24 @@ def stat_frame(stat: Stat) -> dict[str, Any]:
         }
     if stat.kind == "scope":
         return {"type": "scope", "scope": stat.scope}
+    if stat.kind in {"reference", "crawl", "classification", "scan"}:
+        return {
+            "type": stat.kind,
+            "url": stat.url,
+            "source": stat.source,
+            "depth": stat.depth,
+            "parent_url": stat.parent_url,
+            "scope_status": stat.scope_status,
+            "crawl_status": stat.crawl_status,
+            "reason": stat.reason,
+            "http_status": stat.http_status,
+            "content_type": stat.content_type,
+            "links_found": stat.links_found,
+            "reference_type": stat.reference_type,
+            "candidate_status": stat.candidate_status,
+            "scan_status": stat.scan_status,
+            "param": stat.param,
+        }
     return {
         "type": "funnel",
         "discovered": stat.discovered,
