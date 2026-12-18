@@ -11,7 +11,11 @@ from urllib.robotparser import RobotFileParser
 
 from ...engine.probe import Fetcher, ProbeError
 from ...engine.scope import ScopeView
-from ._html import extract_json_links, extract_navigation_links
+from ._html import (
+    extract_json_links,
+    extract_navigation_references,
+    extract_resource_references,
+)
 from .render import PageRenderer, render_links
 
 _USER_AGENT = "redirectible/0.1"
@@ -45,9 +49,16 @@ class CrawlEvent:
     reference_type: str = "navigation"
 
 
-# A None link list means authorization completed and the URL is ready to emit;
-# a list (possibly empty) means its page expansion has completed.
-_CrawlTaskResult = tuple[str, int, str | None, bool, list[str] | None]
+@dataclass(frozen=True)
+class _PageLinks:
+    """References extracted from a page, separated by crawl eligibility."""
+
+    navigation: list[tuple[str, str]]
+    resources: list[tuple[str, str]]
+
+
+# A None page result means authorization completed and the URL is ready to emit.
+_CrawlTaskResult = tuple[str, int, str | None, bool, _PageLinks | None]
 
 
 def normalize_url(url: str) -> str | None:
@@ -227,7 +238,7 @@ class CrawlSource:
         self,
         url: str,
         scope: ScopeView,
-        robots_cache: dict[str, asyncio.Task[RobotFileParser]],
+        robots_cache: dict[str, asyncio.Task[tuple[RobotFileParser, str]]],
     ) -> list[str]:
         renderer = self.renderer or render_links
 
@@ -248,8 +259,8 @@ class CrawlSource:
         parent_url: str | None,
         scope: ScopeView,
         robots_cache: dict[str, asyncio.Task[tuple[RobotFileParser, str]]],
-    ) -> list[str]:
-        """Fetch one authorized page and report exactly how expansion ended."""
+    ) -> _PageLinks:
+        """Fetch one authorized page and report navigation and resource references."""
         self._emit(
             CrawlEvent(
                 kind="crawl",
@@ -272,27 +283,27 @@ class CrawlSource:
                     reason=f"transport_error: {exc}",
                 )
             )
-            return []
+            return _PageLinks(navigation=[], resources=[])
 
         response_headers = {key.lower(): value for key, value in response.headers.items()}
         content_type = response_headers.get("content-type", "").split(";", 1)[0].strip().lower()
         location = response_headers.get("location")
         if 300 <= response.status_code < 400:
-            links = [location] if location else []
+            navigation = [(location, "redirect_location")] if location else []
             self._emit(
                 CrawlEvent(
                     kind="crawl",
                     url=url,
                     depth=depth,
                     parent_url=parent_url,
-                    crawl_status="redirect_response" if links else "redirect_without_location",
-                    reason="location_header" if links else "missing_location_header",
+                    crawl_status="redirect_response" if navigation else "redirect_without_location",
+                    reason="location_header" if navigation else "missing_location_header",
                     http_status=response.status_code,
                     content_type=content_type,
-                    links_found=len(links),
+                    links_found=len(navigation),
                 )
             )
-            return links
+            return _PageLinks(navigation=navigation, resources=[])
         if not 200 <= response.status_code < 300 or response.status_code == 204:
             self._emit(
                 CrawlEvent(
@@ -306,7 +317,7 @@ class CrawlSource:
                     content_type=content_type,
                 )
             )
-            return []
+            return _PageLinks(navigation=[], resources=[])
 
         body = response.text
         if len(body.encode("utf-8", "replace")) > self.max_response_bytes:
@@ -322,20 +333,37 @@ class CrawlSource:
                     content_type=content_type,
                 )
             )
-            return []
+            return _PageLinks(navigation=[], resources=[])
 
+        resources: list[tuple[str, str]] = []
         if content_type in {"application/json", "text/json"} or content_type.endswith("+json"):
-            raw_links = extract_json_links(body, max_links=self.max_links_per_page)
+            navigation = [
+                (link, "json_reference")
+                for link in extract_json_links(body, max_links=self.max_links_per_page)
+            ]
         elif content_type in {"text/html", "application/xhtml+xml"}:
-            raw_links = extract_navigation_links(body, max_links=self.max_links_per_page)
+            navigation = extract_navigation_references(
+                body, max_links=self.max_links_per_page
+            )
+            resources = extract_resource_references(
+                body, max_links=self.max_links_per_page
+            )
         elif not content_type:
             sample = body.lstrip()[:64].lower()
             if sample.startswith("<"):
-                raw_links = extract_navigation_links(body, max_links=self.max_links_per_page)
+                navigation = extract_navigation_references(
+                    body, max_links=self.max_links_per_page
+                )
+                resources = extract_resource_references(
+                    body, max_links=self.max_links_per_page
+                )
             elif sample.startswith(("{", "[")):
-                raw_links = extract_json_links(body, max_links=self.max_links_per_page)
+                navigation = [
+                    (link, "json_reference")
+                    for link in extract_json_links(body, max_links=self.max_links_per_page)
+                ]
             else:
-                raw_links = []
+                navigation = []
         else:
             self._emit(
                 CrawlEvent(
@@ -349,25 +377,30 @@ class CrawlSource:
                     content_type=content_type,
                 )
             )
-            return []
+            return _PageLinks(navigation=[], resources=[])
 
         if self.render:
-            raw_links.extend(await self._rendered_links(url, scope, robots_cache))
-        links = raw_links[: self.max_links_per_page]
+            navigation.extend(
+                (link, "rendered_navigation")
+                for link in await self._rendered_links(url, scope, robots_cache)
+            )
+        navigation = navigation[: self.max_links_per_page]
+        resources = resources[: self.max_links_per_page]
+        links_found = len(navigation) + len(resources)
         self._emit(
             CrawlEvent(
                 kind="crawl",
                 url=url,
                 depth=depth,
                 parent_url=parent_url,
-                crawl_status="expanded" if links else "expanded_no_links",
-                reason="" if links else "no_navigation_links_found",
+                crawl_status="expanded" if links_found else "expanded_no_links",
+                reason="" if links_found else "no_references_found",
                 http_status=response.status_code,
                 content_type=content_type,
-                links_found=len(links),
+                links_found=links_found,
             )
         )
-        return links
+        return _PageLinks(navigation=navigation, resources=resources)
 
     async def _authorize_candidate(
         self,
@@ -423,6 +456,7 @@ class CrawlSource:
             scope_status: str,
             crawl_status: str,
             reason: str = "",
+            reference_type: str = "navigation",
         ) -> None:
             nonlocal reference_count, reference_limit_reported
             edge = (parent_url, url)
@@ -453,6 +487,7 @@ class CrawlSource:
                     scope_status=scope_status,
                     crawl_status=crawl_status,
                     reason=reason,
+                    reference_type=reference_type,
                 )
             )
 
@@ -520,7 +555,28 @@ class CrawlSource:
                         continue
 
                     next_depth = depth + 1
-                    for raw in raw_links:
+                    # Record static resources separately. They remain visible as
+                    # references but do not consume the page-crawl URL budget.
+                    for raw, reference_type in raw_links.resources:
+                        resolved = normalize_url(urljoin(url, raw))
+                        if resolved is None:
+                            continue
+                        in_scope = scope.allows(resolved)
+                        record_reference(
+                            resolved,
+                            url,
+                            next_depth,
+                            scope_status="in_scope" if in_scope else "out_of_scope",
+                            crawl_status="resource_not_crawled",
+                            reason=(
+                                "static_resource_not_crawled_by_default"
+                                if in_scope
+                                else "outside_configured_scope"
+                            ),
+                            reference_type=reference_type,
+                        )
+
+                    for raw, reference_type in raw_links.navigation:
                         resolved = normalize_url(urljoin(url, raw))
                         if resolved is None:
                             continue
@@ -533,6 +589,7 @@ class CrawlSource:
                                 scope_status="out_of_scope",
                                 crawl_status="not_crawled",
                                 reason="outside_configured_scope",
+                                reference_type=reference_type,
                             )
                             if self.on_offscope is not None and resolved not in offscope_seen:
                                 offscope_seen.add(resolved)
@@ -547,6 +604,7 @@ class CrawlSource:
                                 scope_status="in_scope",
                                 crawl_status="already_scheduled",
                                 reason="duplicate_url",
+                                reference_type=reference_type,
                             )
                             continue
 
@@ -560,6 +618,7 @@ class CrawlSource:
                                 scope_status="in_scope",
                                 crawl_status="url_limit",
                                 reason="max_urls_reached",
+                                reference_type=reference_type,
                             )
                             continue
 
@@ -570,6 +629,7 @@ class CrawlSource:
                             next_depth,
                             scope_status="in_scope",
                             crawl_status="queued",
+                            reference_type=reference_type,
                         )
                         frontier.append((resolved, next_depth, url))
         finally:
