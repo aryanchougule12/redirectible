@@ -9,8 +9,10 @@ whole scan also emits ``findings.json`` (the Finding model) and ``report.sarif``
 
 from __future__ import annotations
 
+import base64
 import json
 import re
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -49,20 +51,36 @@ def bundle_dirname(finding: Finding) -> str:
     return f"{_slug(endpoint, 'target')}__{_slug(param, 'none')}__{cls}"
 
 
-def _request_http(finding: Finding) -> str:
+def _request_parts(finding: Finding) -> tuple[str, dict[str, str], bytes | None]:
     url = finding.chain[0].url if finding.chain else finding.target
     parts = urlsplit(url)
+    body = base64.b64decode(finding.request_body_b64) if finding.request_body_b64 else None
+    headers = {
+        "Host": parts.netloc,
+        "User-Agent": "redirectible",
+        "Accept": "*/*",
+        "Connection": "close",
+    }
+    headers.update(finding.request_headers)
+    if body is not None:
+        headers["Content-Length"] = str(len(body))
     path = parts.path or "/"
     if parts.query:
         path = f"{path}?{parts.query}"
-    return (
-        f"GET {path} HTTP/1.1\r\n"
-        f"Host: {parts.netloc}\r\n"
-        f"User-Agent: redirectible\r\n"
-        f"Accept: */*\r\n"
-        f"Connection: close\r\n\r\n"
-    )
+    return path, headers, body
 
+
+def _request_http(finding: Finding) -> str:
+    path, headers, body = _request_parts(finding)
+    lines = [f"{finding.request_method.upper()} {path} HTTP/1.1"]
+    lines.extend(f"{name}: {value}" for name, value in headers.items())
+    body_text = ""
+    if body is not None:
+        try:
+            body_text = body.decode("utf-8")
+        except UnicodeDecodeError:
+            body_text = "[binary request body saved as request-body.bin]"
+    return "\\r\\n".join(lines) + "\\r\\n\\r\\n" + body_text
 
 def _response_http(finding: Finding) -> str:
     if not finding.chain:
@@ -85,14 +103,23 @@ def _response_http(finding: Finding) -> str:
 
 def _repro_sh(finding: Finding) -> str:
     url = finding.chain[0].url if finding.chain else finding.target
+    args = ["curl", "-sS", "-i", "--request", finding.request_method.upper()]
+    for name, value in finding.request_headers.items():
+        args.extend(["--header", f"{name}: {value}"])
+    if finding.request_body_b64:
+        args.extend(["--data-binary", "@request-body.bin"])
+    args.append(url)
     note = ""
     if finding.surface in {"js_sink", "meta_refresh"}:
         note = (
-            "\n# This sink is client-side; curl shows the payload in the body but a\n"
-            "# real browser is required to execute/follow it. See poc.md.\n"
+            "# This sink is client-side; curl shows the payload but a real browser\\n"
+            "# is required to execute/follow it. See poc.md.\\n"
         )
-    return f"#!/usr/bin/env bash\nset -euo pipefail\n{note}curl -sS -i '{url}'\n"
-
+    if finding.request_body_b64:
+        note += "# Request body is saved in request-body.bin beside this script.\\n"
+    return "#!/usr/bin/env bash\\nset -euo pipefail\\n" + note + " ".join(
+        shlex.quote(arg) for arg in args
+    ) + "\\n"
 
 @dataclass(frozen=True)
 class BundlePaths:
@@ -115,6 +142,10 @@ def write_finding_bundle(
 
     _write("poc.md", render_poc(finding))
     _write("request.http", _request_http(finding))
+    if finding.request_body_b64:
+        body = base64.b64decode(finding.request_body_b64)
+        (directory / "request-body.bin").write_bytes(body)
+        written.append("request-body.bin")
     _write("response.http", _response_http(finding))
     _write(
         "chain.json",
