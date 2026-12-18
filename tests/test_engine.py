@@ -226,6 +226,20 @@ def test_browser_navigation_pack_uses_execution_marker_candidate() -> None:
     assert all(candidate.payload.startswith("javascript:") for candidate in javascript_candidates)
 
 
+def test_non_script_browser_pack_does_not_gate_baseline_marker_candidate() -> None:
+    candidates = _candidates_for(
+        QUERY,
+        TRUSTED_BASE,
+        CANARY_HOST,
+        payload_packs=("canonicalization",),
+    )
+    marker_candidates = [
+        candidate for candidate in candidates if candidate.script_marker is not None
+    ]
+    assert marker_candidates
+    assert all(not candidate.requires_browser for candidate in marker_candidates)
+
+
 def test_script_marker_payload_is_fully_extracted_from_js_sink() -> None:
     candidate = next(
         item

@@ -178,9 +178,13 @@ def _candidates_for(
         trusted_base, canary_host, canary_ip=canary_ip, canary_port=canary_port
     )
     if payload_packs:
-        from ..mutators.packs import payload_packs_require_browser
+        from ..mutators.packs import (
+            payload_packs_require_browser,
+            payload_packs_require_script_execution,
+        )
 
         requires_browser = payload_packs_require_browser(payload_packs)
+        requires_script_execution = payload_packs_require_script_execution(payload_packs)
         ranked = generate_ranked_from_packs(
             trusted_base,
             canary_host,
@@ -191,7 +195,7 @@ def _candidates_for(
         )
         # A browser-required pack must gate the generic JavaScript marker too,
         # even when ranking filters its original alert-shaped payload out.
-        if requires_browser:
+        if requires_script_execution:
             candidates = [
                 Candidate(
                     candidate.payload,

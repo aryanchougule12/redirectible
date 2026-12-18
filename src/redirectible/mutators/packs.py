@@ -366,6 +366,16 @@ def payload_packs_require_browser(pack_ids: Sequence[str]) -> bool:
     )
 
 
+def payload_packs_require_script_execution(pack_ids: Sequence[str]) -> bool:
+    """Whether selected packs include a browser-required dangerous-scheme mutator."""
+    selected = set(resolve_mutators(pack_ids))
+    return any(
+        technique.mutator == "dangerous_scheme" and technique.mutator in selected
+        and technique.requires_browser
+        for technique in PAYLOAD_TECHNIQUES
+    )
+
+
 def validate_payload_pack_selection(
     pack_ids: Sequence[str], *, browser_enabled: bool
 ) -> None:
