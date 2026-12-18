@@ -122,8 +122,8 @@ def _provenance_block(finding: Finding) -> str:
     return (
         "\n> **Provenance:** this parameter was *injected by the scanner's "
         "active-fuzz mode* and was **not observed in the target's own URLs**. "
-        "The redirect it enables is confirmed by the same canary-verified "
-        "ladder as any other finding; only the parameter's origin differs. "
+        "The redirect it enables is assessed by the same verification "
+        "ladder as other findings; only the parameter's origin differs. "
         "Confirm the endpoint accepts this parameter in the target's real "
         "flows before reporting.\n"
     )
