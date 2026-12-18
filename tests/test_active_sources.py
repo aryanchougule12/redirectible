@@ -959,7 +959,11 @@ async def test_crawler_extracts_json_response_url_values() -> None:
                     headers={"content-type": "application/json"},
                     text='{"next":"/account","external":"https://json.test/profile"}',
                 )
-            return ProbeResponse(status_code=200, headers={"content-type": "text/html"}, text="<html></html>")
+            return ProbeResponse(
+                status_code=200,
+                headers={"content-type": "text/html"},
+                text="<html></html>",
+            )
 
     source = CrawlSource(JsonFetcher(), start_url="https://json.test/")
     got = [url async for url in source.urls(Scope.resolve("json.test"))]
@@ -989,7 +993,11 @@ async def test_crawler_robots_status_policy(
             if url.endswith("/robots.txt"):
                 return ProbeResponse(status_code=robots_status, headers={}, text="")
             self.page_fetched = True
-            return ProbeResponse(status_code=200, headers={"content-type": "text/html"}, text="<html></html>")
+            return ProbeResponse(
+                status_code=200,
+                headers={"content-type": "text/html"},
+                text="<html></html>",
+            )
 
     fetcher = RobotsStatusFetcher()
     source = CrawlSource(fetcher, start_url="https://robots-policy.test/")
