@@ -104,8 +104,8 @@ def test_post_request_details_are_saved_for_reproduction(tmp_path: Path) -> None
 
     request = _request_http(finding)
     assert request.startswith("POST /redirect HTTP/1.1\r\n")
-    assert "\\r\\n" in request
-    assert "\\\\r\\\\n" not in request
+    assert "\r\n" in request
+    assert "\\r\\n" not in request
     assert "content-type: application/json" in request
     assert "x-session: [REDACTED]" in request
     assert request.endswith(body.decode())
