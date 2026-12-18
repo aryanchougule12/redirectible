@@ -11,7 +11,9 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Literal
+from urllib.parse import urlsplit
 
 from .grammar import MutationContext, generate, registered_mutators
 
@@ -54,6 +56,11 @@ OWASP_WSTG_REDIRECT = (
 )
 PORTSWIGGER_OAUTH = "https://portswigger.net/web-security/oauth"
 PARSERS_OF_BABEL = "https://mblunt.dev/papers/parsers-of-babel.pdf"
+JENKINS_TAB_REDIRECT = "https://www.jenkins.io/security/advisory/2026-06-10/"
+CTFD_TAB_REDIRECT = "https://github.com/advisories/GHSA-9x8r-fvqr-38vh"
+PORTSWIGGER_NEW_PAYLOADS = (
+    "https://portswigger.net/research/new-crazy-payloads-in-the-url-validation-bypass-cheat-sheet"
+)
 
 
 PAYLOAD_TECHNIQUES: tuple[PayloadTechnique, ...] = (
@@ -164,6 +171,22 @@ PAYLOAD_TECHNIQUES: tuple[PayloadTechnique, ...] = (
         ),
         status="experimental",
     ),
+    PayloadTechnique(
+        id="whatwg-relative-authority-control-stripping",
+        mutator="whatwg_relative_authority_strip",
+        family="parser-differential",
+        summary=(
+            "Experimental relative-path redirect forms containing raw tab/newline "
+            "characters; based on the Jenkins and CTFd validation differentials."
+        ),
+        source_urls=(PARSERS_OF_BABEL, JENKINS_TAB_REDIRECT, CTFD_TAB_REDIRECT),
+        verification="L2_CHAIN",
+        requires_browser=True,
+        regression_test=(
+            "tests/test_mutators.py::test_whatwg_relative_path_controls_are_experimental_and_differential"
+        ),
+        status="experimental",
+    ),
 )
 
 
@@ -221,7 +244,10 @@ PAYLOAD_PACKS: tuple[PayloadPack, ...] = (
             "defaults until the target's request/response path is shown to "
             "preserve the controls in an authorized lab."
         ),
-        technique_ids=("whatwg-ascii-control-stripping",),
+        technique_ids=(
+            "whatwg-ascii-control-stripping",
+            "whatwg-relative-authority-control-stripping",
+        ),
     ),
 )
 
@@ -246,19 +272,56 @@ def validate_payload_catalogue() -> None:
         raise ValueError("duplicate payload pack id")
 
     known_techniques = set(technique_ids)
+    memberships: dict[str, int] = {technique_id: 0 for technique_id in technique_ids}
+    techniques_by_id = {technique.id: technique for technique in PAYLOAD_TECHNIQUES}
     for pack in PAYLOAD_PACKS:
-        if re.fullmatch(r"\d+\.\d+\.\d+", pack.version) is None:
+        if re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)", pack.version) is None:
             raise ValueError(f"invalid semantic version for payload pack {pack.id}")
-        if not pack.technique_ids or not set(pack.technique_ids) <= known_techniques:
-            raise ValueError(f"payload pack {pack.id} has missing technique references")
+        if (
+            not pack.technique_ids
+            or len(pack.technique_ids) != len(set(pack.technique_ids))
+            or not set(pack.technique_ids) <= known_techniques
+        ):
+            raise ValueError(f"payload pack {pack.id} has missing or duplicate technique references")
+        for technique_id in pack.technique_ids:
+            memberships[technique_id] += 1
+            if pack.status == "stable" and techniques_by_id[technique_id].status != "stable":
+                raise ValueError(
+                    f"stable payload pack {pack.id} includes experimental technique {technique_id}"
+                )
+    orphaned = sorted(technique_id for technique_id, count in memberships.items() if count == 0)
+    multiply_registered = sorted(
+        technique_id for technique_id, count in memberships.items() if count > 1
+    )
+    if orphaned or multiply_registered:
+        raise ValueError(
+            "payload techniques must belong to exactly one pack: "
+            f"unassigned={orphaned}, multiply_assigned={multiply_registered}"
+        )
 
+    repository_root = Path(__file__).resolve().parents[3]
+    check_regression_paths = (repository_root / "tests").is_dir()
     for technique in PAYLOAD_TECHNIQUES:
         if not technique.source_urls or not all(
-            source.startswith("https://") for source in technique.source_urls
+            urlsplit(source).scheme == "https" and bool(urlsplit(source).netloc)
+            for source in technique.source_urls
         ):
             raise ValueError(f"payload technique {technique.id} has invalid provenance URLs")
-        if not technique.regression_test.startswith("tests/"):
-            raise ValueError(f"payload technique {technique.id} has no regression test reference")
+        test_parts = technique.regression_test.split("::")
+        if len(test_parts) != 2 or not test_parts[0].startswith("tests/") or not test_parts[1]:
+            raise ValueError(f"payload technique {technique.id} has invalid regression test reference")
+        if check_regression_paths:
+            test_path = repository_root / test_parts[0]
+            if not test_path.is_file():
+                raise ValueError(
+                    f"payload technique {technique.id} references missing test file {test_parts[0]}"
+                )
+            test_source = test_path.read_text(encoding="utf-8")
+            function_pattern = rf"(?m)^\\s*(?:async\\s+)?def\\s+{re.escape(test_parts[1])}\\s*\\("
+            if re.search(function_pattern, test_source) is None:
+                raise ValueError(
+                    f"payload technique {technique.id} references missing test {technique.regression_test}"
+                )
 
 
 def resolve_mutators(pack_ids: Sequence[str]) -> list[str]:

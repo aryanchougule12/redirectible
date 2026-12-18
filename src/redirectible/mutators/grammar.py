@@ -189,7 +189,28 @@ def whatwg_ascii_control_strip(ctx: MutationContext) -> list[str]:
     ]
 
 
-EXPERIMENTAL_MUTATORS: tuple[str, ...] = ("whatwg_ascii_control_strip",)
+@mutator("whatwg_relative_authority_strip")
+def whatwg_relative_authority_strip(ctx: MutationContext) -> list[str]:
+    """Relative-path forms whose embedded controls disappear in browser URL parsing.
+
+    These model the relative redirect patterns documented in Jenkins
+    CVE-2026-53437 and the CTFd open-redirect advisory. The caller's server
+    framework must preserve the decoded controls into the Location value for
+    the differential to be exploitable.
+    """
+    host = ctx.canary_host
+    return [
+        f"/\\t/\\t/{host}".replace("\\t", "\t"),
+        f"//\\t/{host}".replace("\\t", "\t"),
+        f"/\\n/\\n/{host}".replace("\\n", "\n"),
+        f"//\\n/{host}".replace("\\n", "\n"),
+    ]
+
+
+EXPERIMENTAL_MUTATORS: tuple[str, ...] = (
+    "whatwg_ascii_control_strip",
+    "whatwg_relative_authority_strip",
+)
 
 
 def _ip_forms(ip: str) -> list[str]:

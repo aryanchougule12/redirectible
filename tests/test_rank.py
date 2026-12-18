@@ -109,6 +109,17 @@ def test_generate_ranked_from_packs_is_local_and_ranks_experimental_candidates()
     assert all(item.result.disagreement_score > 0 for item in ranked)
 
 
+def test_generate_ranked_from_packs_includes_relative_control_differentials() -> None:
+    ranked = generate_ranked_from_packs(
+        BASE, "evil.example", ["whatwg-control-strip"],
+        depth=1, include_unscored=True,
+    )
+    payloads = _payloads(ranked)
+    assert any("\\t" in payload or "\\n" in payload for payload in payloads)
+    assert all(item.result.browser_origin is not None for item in ranked)
+    assert all(item.result.crosses_site for item in ranked)
+
+
 def test_generate_ranked_from_packs_requires_a_base_host() -> None:
     hostless = Origin("https", None, None)
     with pytest.raises(ValueError, match="must have a host"):

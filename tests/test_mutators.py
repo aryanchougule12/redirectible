@@ -226,6 +226,23 @@ def test_explicit_pack_generation_respects_candidate_cap() -> None:
     assert len(generated) == len(set(generated))
 
 
+def test_whatwg_relative_path_controls_are_experimental_and_differential() -> None:
+    from redirectible.differential.browser import resolve_origin
+
+    generated = generate_from_packs(CTX, ["whatwg-control-strip"], depth=1)
+    expected = {
+        f"/\\t/\\t/{CTX.canary_host}".replace("\\t", "\t"),
+        f"//\\t/{CTX.canary_host}".replace("\\t", "\t"),
+        f"/\\n/\\n/{CTX.canary_host}".replace("\\n", "\n"),
+        f"//\\n/{CTX.canary_host}".replace("\\n", "\n"),
+    }
+    assert expected <= set(generated)
+    for payload in expected:
+        origin = resolve_origin(payload, "https://trusted.com/")
+        assert origin is not None
+        assert origin.host == CTX.canary_host
+
+
 def test_generate_enabled_filters_to_selected_class() -> None:
     out = generate(CTX, enabled=["dangerous_scheme"], depth=1)
     assert out == get_mutator("dangerous_scheme")(CTX)
