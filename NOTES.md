@@ -186,8 +186,9 @@ dangerous / JS-not-followable / loop / max; verdict = final origin.
 real headless browser lands on the canary or observes the exact per-probe DOM
 marker after a JavaScript-scheme value executes in a JS sink. A missing marker
 is a failed check; unavailable Chromium is **SKIPPED**. `L4` the canary sink
-independently logged this probe's one-time nonce. **L2 vs L4**: L2 is *our*
-computation, L4 is an *independent* observation. `canary_payload.py`
+independently logged this probe's one-time nonce. **L2 vs L4**: L2 is our computed chain
+verdict; L4 independently proves a request reached the canary. For client-side
+script execution, L3's exact DOM marker is separate browser evidence. `canary_payload.py`
 mints 6 nonce-carrying shapes (userinfo, fragment, single-slash,
 protocol-relative, backslash, backslash-authority).
 
@@ -202,16 +203,17 @@ confirmation (in scanner): re-verify every L2+ hit with a fresh nonce.
 ### `engine/finding.py` + `scanner.py` (Part E)
 `Finding` (pydantic, frozen): target, param, payload, surface, chain[],
 confidence_tier, fooled_validators, disagreement_score, canary_nonce/seen,
-dangerous, severity, reproduced, stop_reason, timestamp. Severity: base = Medium;
+dangerous, script_execution_candidate, script_execution_confirmed, severity,
+reproduced, stop_reason, timestamp. Severity: base = Medium;
 auth/SSO param (`redirect_uri`, `RelayState`, `return`, `callback`, `state`) =
 High; a dangerous scheme at a JS sink remains an unconfirmed candidate until
 Playwright observes its unique DOM marker. Only browser-confirmed execution is
 Critical (`javascript:`); a `javascript:` in a `Location` header is inert and
 does *not* escalate.
 `scan_param`: baseline+negative → ranked nonce payloads (one fresh nonce per
-shape + dangerous-scheme payloads) → verify concurrently → keep strongest by
-(severity, tier) → double-confirm L2+ → emit. `scan()` sorts by severity then
-confidence.
+shape + dangerous-scheme marker payload) → verify concurrently → keep strongest
+by (severity, tier) → double-confirm L2+ redirects and browser-confirmed script
+execution with fresh evidence → emit. `scan()` sorts by severity then confidence.
 
 ### Checkpoint results (re-verified against the live lab + canary)
 - Full-lab scan: 12/16 vuln → **L4_OOB_PROVEN** (startswith, substring,

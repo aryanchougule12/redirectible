@@ -107,7 +107,9 @@ target specific parser gaps, including:
   browser folds `\`→`/`, making it scheme-relative `//evil.example` — off-site —
   and it still lands on a clean `/<nonce>`, so it confirms out of band with no
   browser)
-- dangerous schemes — `javascript:` / `data:` (remain candidates at a JS sink until a real browser confirms execution with a unique per-probe DOM marker; only confirmed execution is classified as XSS)
+- dangerous schemes — `javascript:` / `data:` (remain candidates at a JS sink
+  until a real browser confirms execution with a unique per-probe DOM marker;
+  only confirmed execution is classified as XSS)
 
 Each primitive is parameterised by the trusted base and the attacker (canary)
 host, so the same grammar adapts to any target. L4-capable payloads additionally
