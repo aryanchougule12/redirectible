@@ -8,6 +8,7 @@ from typing import Any
 
 from redirectible.engine.browser_verify import browser_check
 from redirectible.engine.inject import ProbeRequest
+from redirectible.engine.verify import L3Outcome
 
 
 async def test_browser_check_skips_sensitive_headers() -> None:
