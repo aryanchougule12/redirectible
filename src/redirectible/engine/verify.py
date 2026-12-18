@@ -237,7 +237,11 @@ async def verify(
                 # A real browser's landing host versus the chain's computed final
                 # host: a mismatch is a parser-differential signal. Dangerous
                 # schemes such as javascript: have no host to compare.
-                if final is not None and final.host is not None and browser_final_host != final.host:
+                if (
+                    final is not None
+                    and final.host is not None
+                    and browser_final_host != final.host
+                ):
                     browser_divergence = True
                 browser_landed_on_canary = (
                     browser_final_host == normalize_host(canary_host)

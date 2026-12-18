@@ -4,7 +4,8 @@ A finding is only emitted when a probe reached at least L1 (a surface resolves
 to the canary) or produced a dangerous-scheme reflection. L2+ findings are
 "confirmed"; L0/L1 are surfaced at lower confidence. Severity reflects impact,
 not just confidence: a bare off-site redirect is Medium, an auth/SSO parameter
-raises it to High because it can create credential-exposure risk, and a dangerous-scheme reflection is a candidate until a browser confirms execution;
+raises it to High because it can create credential-exposure risk, and a dangerous-scheme reflection is a candidate until a browser confirms
+execution;
 only browser-confirmed script execution is High/Critical.
 """
 

@@ -119,7 +119,11 @@ def _build_candidates(
         if item.result.is_dangerous_scheme and item.payload not in seen
     ]
     javascript_item = next(
-        (item for item in ranked_dangerous if urlsplit(item.payload).scheme.lower() == "javascript"),
+        (
+            item
+            for item in ranked_dangerous
+            if urlsplit(item.payload).scheme.lower() == "javascript"
+        ),
         None,
     )
     ordered_dangerous = (
