@@ -538,6 +538,8 @@ async def _run_hunt(
     sources_csv: str | None,
     max_depth: int | None,
     max_urls: int,
+    max_page_bytes: int,
+    max_links_per_page: int,
     render: bool,
     browser: bool,
     rate: float,
@@ -636,6 +638,8 @@ async def _run_hunt(
                     concurrency=concurrency,
                     start_url=start,
                     render=render,
+                    max_response_bytes=max_page_bytes,
+                    max_links_per_page=max_links_per_page,
                 )
                 crawl_sources.append(crawl)
                 sources.append(crawl)
@@ -730,6 +734,14 @@ def hunt(
     max_urls: Annotated[
         int, typer.Option("--max-urls", help="Cap URLs per active source.")
     ] = 20000,
+    max_page_bytes: Annotated[
+        int,
+        typer.Option("--max-page-bytes", min=1, help="Maximum response body size parsed by the crawler."),
+    ] = 2_000_000,
+    max_links_per_page: Annotated[
+        int,
+        typer.Option("--max-links-per-page", min=1, help="Maximum navigation links extracted per page."),
+    ] = 1000,
     render: Annotated[
         bool,
         typer.Option("--render", help="Headless-render pages to find JS-injected links."),
@@ -817,6 +829,8 @@ def hunt(
             sources_csv=sources,
             max_depth=max_depth,
             max_urls=max_urls,
+            max_page_bytes=max_page_bytes,
+            max_links_per_page=max_links_per_page,
             render=render,
             browser=browser,
             rate=rate,
