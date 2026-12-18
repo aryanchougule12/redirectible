@@ -32,8 +32,8 @@ def test_research_catalogue_distinguishes_primary_and_aggregated_sources() -> No
     by_id = {source.id: source for source in RESEARCH_SOURCES}
     assert by_id["jenkins-advisory-cve-2026-53437"].evidence_grade == "primary_advisory"
     assert by_id["bugbounty-shopify-oauth-2015"].evidence_grade == "aggregated_summary"
-    assert by_id["ox-sample-pentest-report-2026"].evidence_grade == "sample_report"
-    assert "confidential" in by_id["ox-sample-pentest-report-2026"].caveat.lower()
+    assert by_id["ox-sample-pentest-report"].evidence_grade == "sample_report"
+    assert "confidential" in by_id["ox-sample-pentest-report"].caveat.lower()
 
 
 def test_ctfd_cve_advisory_is_separate_and_marked_unreviewed() -> None:
@@ -48,7 +48,7 @@ def test_ctfd_cve_advisory_is_separate_and_marked_unreviewed() -> None:
 
 def test_pentest_report_assessment_date_is_not_mislabelled_as_publication_date() -> None:
     by_id = {source.id: source for source in RESEARCH_SOURCES}
-    assert by_id["ox-sample-pentest-report-2026"].published_date is None
+    assert by_id["ox-sample-pentest-report"].published_date is None
 
 
 def test_research_catalogue_records_unverified_ideas_without_promoting_mutators() -> None:

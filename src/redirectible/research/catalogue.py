@@ -508,7 +508,7 @@ RESEARCH_SOURCES: tuple[ResearchSource, ...] = (
         caveat="Original HackerOne disclosure should be consulted before relying on exact details.",
     ),
     ResearchSource(
-        id="ox-sample-pentest-report-2026",
+        id="ox-sample-pentest-report",
         title="OX Security Sample Penetration Test Report",
         publisher="OX Security",
         kind="penetration_test_sample",
