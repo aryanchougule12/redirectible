@@ -21,7 +21,7 @@ import pytest
 from redirectible.canary.sink import create_sink_app, mint_nonce
 from redirectible.differential.browser import resolve_navigation
 from redirectible.differential.origin import Origin
-from redirectible.engine.browser_verify import browser_check, playwright_available
+from redirectible.engine.browser_verify import browser_check
 from redirectible.engine.canary_payload import nonce_payloads
 from redirectible.engine.chain import StopReason, resolve_chain
 from redirectible.engine.controls import baseline_control, negative_control
