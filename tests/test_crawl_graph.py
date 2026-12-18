@@ -170,13 +170,13 @@ async def test_reference_visibility_is_not_cut_off_by_crawl_url_budget() -> None
         fetcher,
         start_url=root,
         max_urls=2,
-        max_depth=0,
+        max_depth=1,
         on_event=events.append,
     )
 
     yielded = [url async for url in source.urls(Scope.resolve(root))]
 
-    assert yielded == [root]
+    assert yielded == [root, first]
     assert any(event.kind == "reference" and event.url == first for event in events)
     limited = next(
         event
@@ -185,3 +185,29 @@ async def test_reference_visibility_is_not_cut_off_by_crawl_url_budget() -> None
     )
     assert limited.crawl_status == "url_limit"
     assert limited.reason == "max_urls_reached"
+
+
+
+def test_websocket_frame_keeps_reference_provenance() -> None:
+    from redirectible.engine.pipeline import Stat
+    from redirectible.web import stat_frame
+
+    frame = stat_frame(
+        Stat(
+            kind="reference",
+            source="crawl",
+            url="https://session.example.com/session?action=register",
+            depth=1,
+            parent_url="https://www.example.com/",
+            scope_status="in_scope",
+            crawl_status="queued",
+            reference_type="anchor",
+        )
+    )
+
+    assert frame["type"] == "reference"
+    assert frame["depth"] == 1
+    assert frame["parent_url"] == "https://www.example.com/"
+    assert frame["scope_status"] == "in_scope"
+    assert frame["crawl_status"] == "queued"
+    assert frame["reference_type"] == "anchor"
