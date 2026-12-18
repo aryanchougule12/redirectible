@@ -1054,7 +1054,8 @@ function graphWorldBounds() {
     minX = Math.min(minX, group.x);
     maxX = Math.max(maxX, group.x);
     minY = Math.min(minY, group.y);
-    maxY = Math.max(maxY, group.y);
+    const groupBottom = group.y + 34 + Math.max(0, group.count - 1) * 22;
+    maxY = Math.max(maxY, groupBottom);
   }
   return {minX: minX - 100, maxX: maxX + 180, minY: minY - 80, maxY: maxY + 100};
 }
