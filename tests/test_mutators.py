@@ -202,15 +202,16 @@ def test_default_generation_excludes_experimental_mutators() -> None:
     assert "whatwg_ascii_control_strip" in EXPERIMENTAL_MUTATORS
     assert set(EXPERIMENTAL_MUTATORS).isdisjoint(DEFAULT_MUTATORS)
     generated = generate(CTX, depth=1)
-    assert all(not any(char in payload for char in "\\t\\n\\r") for payload in generated)
+    experimental = set(get_mutator("whatwg_ascii_control_strip")(CTX))
+    assert experimental.isdisjoint(generated)
 
 
 def test_whatwg_ascii_controls_are_experimental_and_differential() -> None:
     payloads = generate_from_packs(CTX, ["whatwg-control-strip"], depth=1)
     assert payloads == [
-        "https://trusted.com\\t@evil.example/",
-        "https://trusted.com\\n@evil.example/",
-        "https://trusted.com\\r@evil.example/",
+        "https://trusted.com\t@evil.example/",
+        "https://trusted.com\n@evil.example/",
+        "https://trusted.com\r@evil.example/",
     ]
     results = [evaluate(payload, Origin("https", "trusted.com")) for payload in payloads]
     assert all(result.crosses_site for result in results)
