@@ -421,7 +421,10 @@ def scan(
     ] = False,
     include_subdomains: Annotated[
         bool,
-        typer.Option("--include-subdomains", help="Explicitly include the target host's subdomains."),
+        typer.Option(
+            "--include-subdomains",
+            help="Explicitly include the target host's subdomains.",
+        ),
     ] = False,
     rate: Annotated[
         float, typer.Option("--rate", help="Max requests/second per host.")
