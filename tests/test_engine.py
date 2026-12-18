@@ -222,6 +222,47 @@ async def test_end_to_end_l3_and_l4() -> None:
     assert v.canary_seen is True
 
 
+async def test_httpx_cookie_jar_context_skips_unauthenticated_browser_replay() -> None:
+    from redirectible.detect.surfaces import ProbeResponse
+
+    class CookieJarFetcher:
+        def __init__(self) -> None:
+            self.inner = _lab_fetcher()
+
+        async def fetch(
+            self,
+            url: str,
+            headers: dict[str, str] | None = None,
+            *,
+            method: str = "GET",
+            body: bytes | None = None,
+        ) -> ProbeResponse:
+            response = await self.inner.fetch(url, headers, method=method, body=body)
+            return ProbeResponse(
+                status_code=response.status_code,
+                headers=response.headers,
+                text=response.text,
+                request_headers={
+                    **response.request_headers,
+                    "cookie": "session=from-httpx-cookie-jar",
+                },
+            )
+
+    e = _endpoint("/vuln/sink_location")
+    nonce = mint_nonce()
+    payload = nonce_payloads(CANARY_HOST, nonce, "trusted.com")[0]
+    v = await verify(
+        CookieJarFetcher(),
+        _entry(e),
+        e.param,
+        payload,
+        CANARY_HOST,
+        browser_check=browser_check,
+    )
+    assert v.l3_outcome is L3Outcome.SKIPPED
+    assert not v.reached[Tier.L3_BROWSER]
+
+
 async def test_browser_verification_receives_post_body_and_headers() -> None:
     from urllib.parse import urlencode
 
