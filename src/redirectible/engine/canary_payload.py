@@ -65,8 +65,8 @@ _SHAPES: tuple[str, ...] = (
 #: stays a clean ``/<nonce>`` so these reach L4; the browser canonicalises the
 #: literal to the canary IP, defeating a validator that blocks the dotted form.
 _IP_SHAPES: tuple[str, ...] = (
-    "{scheme}://{ip_dword}/{nonce}",  # decimal dword: fools a dotted-IP denylist
-    "{scheme}://0x{ip_hex}/{nonce}",  # hex dword: fools it a second way
+    "{scheme}://{ip_authority}/{nonce}",  # decimal dword: fools a dotted-IP denylist
+    "{scheme}://{ip_hex_authority}/{nonce}",  # hex dword: fools it a second way
 )
 
 
@@ -81,18 +81,35 @@ def nonce_payloads(
     trusted_host: str,
     trusted_scheme: str = "https",
     canary_ip: str | None = None,
+    canary_port: int | None = None,
 ) -> list[str]:
     """Every nonce-carrying bypass shape, for the scanner to try in turn.
 
-    When *canary_ip* is given (dotted-decimal), the IPv4-literal shapes are
-    appended after the host shapes, so shape indices stay stable for re-minting.
+    A non-default *canary_port* is embedded in each authority so browser
+    navigation reaches the configured listener. When *canary_ip* is given,
+    IPv4-literal shapes are appended after the host shapes. Shape indices stay
+    stable for re-minting.
     """
-    canary_idna = canary_host.replace(".", _IDEOGRAPHIC_DOT)
+    canary_authority = (
+        f"{canary_host}:{canary_port}" if canary_port is not None else canary_host
+    )
+    canary_idna_host = canary_host.replace(".", _IDEOGRAPHIC_DOT)
+    canary_idna = (
+        f"{canary_idna_host}:{canary_port}"
+        if canary_port is not None
+        else canary_idna_host
+    )
+    ip_authority = (
+        f"{{ip_dword}}:{canary_port}" if canary_port is not None else "{ip_dword}"
+    )
+    ip_hex_authority = (
+        f"0x{{ip_hex}}:{canary_port}" if canary_port is not None else "0x{ip_hex}"
+    )
     payloads = [
         shape.format(
             scheme=trusted_scheme,
             trusted=trusted_host,
-            canary=canary_host,
+            canary=canary_authority,
             canary_idna=canary_idna,
             nonce=nonce,
         )
@@ -105,6 +122,8 @@ def nonce_payloads(
                 scheme=trusted_scheme,
                 ip_dword=dword,
                 ip_hex=f"{dword:08x}",
+                ip_authority=ip_authority.format(ip_dword=dword),
+                ip_hex_authority=ip_hex_authority.format(ip_hex=f"{dword:08x}"),
                 nonce=nonce,
             )
             for shape in _IP_SHAPES
