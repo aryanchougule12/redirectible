@@ -9,8 +9,9 @@ rate limiting, and verification before any network request is made.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Literal, Sequence
+from typing import Literal
 
 from .grammar import MutationContext, generate, registered_mutators
 
