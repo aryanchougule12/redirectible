@@ -161,8 +161,11 @@ class Scope:
         wildcard base equal to the target host yields exactly that subtree:
 
         * ``bbc.com``          -> ``bbc.com`` + ``*.bbc.com`` (all subdomains)
+        * ``www.bbc.com``      -> ``bbc.com`` + ``*.bbc.com`` (the ``www.`` label
+          is the canonical apex alias, so it widens to the whole registrable
+          domain and admits siblings like ``accounts.bbc.com``)
         * ``accounts.bbc.com`` -> ``accounts.bbc.com`` + ``*.accounts.bbc.com``
-          (its own subtree -- never its siblings ``www.bbc.com`` or the apex)
+          (its own subtree -- never its siblings ``session.bbc.com`` or the apex)
 
         Three cases lock to the exact host instead, never wildcarding:
 
@@ -192,8 +195,13 @@ class Scope:
             # Narrow opt-out, an IP/loopback, or no registrable domain: lock to
             # exactly this host -- never widen an IP or an unbounded suffix.
             return cls(exact=frozenset({host}), port=port)
-        # Default: the host and its entire subtree (host + *.host).
-        return cls(wildcards=frozenset({host}), port=port)
+        # A leading `www.` is the canonical apex alias: `www.bbc.com` means the
+        # same site as `bbc.com`, so widen it to the whole registrable domain
+        # (admits sibling subdomains like accounts.bbc.com). Any other host keeps
+        # its own subtree, so pointing at accounts.bbc.com never widens to its
+        # siblings.
+        base = registrable if host == f"www.{registrable}" else host
+        return cls(wildcards=frozenset({base}), port=port)
 
     def allows_host(self, host: str) -> bool:
         host = host.lower()
