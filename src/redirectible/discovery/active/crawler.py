@@ -533,25 +533,16 @@ class CrawlSource:
                         # Emit after scope + robots checks, before page expansion,
                         # so downstream candidate classification can start early.
                         yield url
-                        if self.max_depth is None or depth < self.max_depth:
-                            active.add(
-                                asyncio.create_task(
-                                    self._expand_candidate(
-                                        url, depth, parent_url, scope, robots_cache
-                                    )
+                        # max_depth is the deepest page to fetch and expand. Links
+                        # one hop beyond it are recorded below as terminal references,
+                        # but are never scheduled or fetched.
+                        active.add(
+                            asyncio.create_task(
+                                self._expand_candidate(
+                                    url, depth, parent_url, scope, robots_cache
                                 )
                             )
-                        else:
-                            self._emit(
-                                CrawlEvent(
-                                    kind="crawl",
-                                    url=url,
-                                    depth=depth,
-                                    parent_url=parent_url,
-                                    crawl_status="depth_limit",
-                                    reason="max_depth_reached_without_expansion",
-                                )
-                            )
+                        )
                         continue
 
                     next_depth = depth + 1
@@ -604,6 +595,18 @@ class CrawlSource:
                                 scope_status="in_scope",
                                 crawl_status="already_scheduled",
                                 reason="duplicate_url",
+                                reference_type=reference_type,
+                            )
+                            continue
+
+                        if self.max_depth is not None and next_depth > self.max_depth:
+                            record_reference(
+                                resolved,
+                                url,
+                                next_depth,
+                                scope_status="in_scope",
+                                crawl_status="depth_limit",
+                                reason="max_depth_reached",
                                 reference_type=reference_type,
                             )
                             continue
