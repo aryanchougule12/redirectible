@@ -48,8 +48,9 @@ def test_contextual_parameter_aliases_qualify_and_rank() -> None:
 def test_generic_contextual_alias_is_not_automatically_auth_priority() -> None:
     matches = qualifying_params("https://x.test/go?returnTo=/home&next_url=/account")
     priorities = {name: priority for name, priority in matches}
-    assert priorities["returnTo"] is CandidatePriority.WORDLIST
-    assert priorities["next_url"] is CandidatePriority.WORDLIST
+    assert priorities["returnTo"] is CandidatePriority.URL_SHAPED
+    assert priorities["next_url"] is CandidatePriority.URL_SHAPED
+    assert all(priority is not CandidatePriority.AUTH for priority in priorities.values())
 
 
 def test_observed_parameter_catalogue_expansion_does_not_expand_active_synthesis() -> None:
