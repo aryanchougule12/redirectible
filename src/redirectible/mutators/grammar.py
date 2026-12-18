@@ -183,9 +183,9 @@ def whatwg_ascii_control_strip(ctx: MutationContext) -> list[str]:
     scheme = ctx.trusted_scheme
     trusted, canary = ctx.trusted_host, ctx.canary_host
     return [
-        f"{scheme}://{trusted}\\t@{canary}/",
-        f"{scheme}://{trusted}\\n@{canary}/",
-        f"{scheme}://{trusted}\\r@{canary}/",
+        f"{scheme}://{trusted}\t@{canary}/",
+        f"{scheme}://{trusted}\n@{canary}/",
+        f"{scheme}://{trusted}\r@{canary}/",
     ]
 
 
