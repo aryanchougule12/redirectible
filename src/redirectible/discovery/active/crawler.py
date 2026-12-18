@@ -81,7 +81,7 @@ class CrawlSource:
     The frontier is fed as soon as an individual page completes, rather than
     waiting for every URL at a depth level to finish. At most ``concurrency``
     authorization/fetch tasks are active. This keeps workers busy on sites with
-    uneven response times while preserving FIFO breadth-first discovery order.
+    uneven response times while retaining each candidate's BFS depth.
 
     URL budget is reserved at enqueue time. Static resource references remain
     outside the HTML-page frontier. Each origin's robots policy is fetched once
