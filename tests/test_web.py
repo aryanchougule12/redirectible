@@ -348,6 +348,18 @@ async def test_index_is_served() -> None:
     assert resp.status_code == 200
     assert "redirectible" in resp.text
     assert "WebSocket" in resp.text  # the live client is wired into the page
+    assert '<script src="/dashboard.js" defer></script>' in resp.text
+    assert "<script>\\n" not in resp.text
+
+
+async def test_dashboard_javascript_is_served_as_same_origin_asset() -> None:
+    app = create_web_app(runner=_lab_runner)
+    resp = await _get(app, "/dashboard.js")
+    assert resp.status_code == 200
+    assert "javascript" in resp.headers["content-type"]
+    assert "function startHunt()" in resp.text
+    assert '$("start").addEventListener("click", startHunt)' in resp.text
+    assert "__SOURCE_KEYS__" not in resp.text
 
 
 async def test_index_renders_all_source_controls_without_javascript() -> None:
