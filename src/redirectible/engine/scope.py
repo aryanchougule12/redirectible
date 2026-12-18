@@ -154,37 +154,18 @@ class Scope:
         exact_host: bool = False,
         include_subdomains: bool = False,
     ) -> Scope:
-        """Lock scope for a hunt from a bare host (the recon entry point).
+        """Resolve a target into an exact-host scope or an opted-in subtree.
 
-        The default is the **subtree** of the host the operator gave: the host
-        itself plus everything under it. Because :meth:`allows_host` matches a
-        wildcard base as ``host == base or host.endswith("." + base)``, a
-        wildcard base equal to the target host yields exactly that subtree:
+        Exact-host scope is the default for both scan and hunt. Pass
+        include_subdomains=True to include the target host and its
+        descendants. A leading www. is treated as the registrable apex
+        alias only when subdomains are explicitly included.
 
-        * ``bbc.com``          -> ``bbc.com`` + ``*.bbc.com`` (all subdomains)
-        * ``www.bbc.com``      -> ``bbc.com`` + ``*.bbc.com`` (the ``www.`` label
-          is the canonical apex alias, so it widens to the whole registrable
-          domain and admits siblings like ``accounts.bbc.com``)
-        * ``accounts.bbc.com`` -> ``accounts.bbc.com`` + ``*.accounts.bbc.com``
-          (its own subtree -- never its siblings ``session.bbc.com`` or the apex)
-
-        Three cases lock to the exact host instead, never wildcarding:
-
-        * *exact_host* -- the ``--exact-host`` opt-out for a narrow scope.
-        * An **IP literal or loopback** host (an IP subtree is meaningless).
-        * A host with **no registrable domain** (e.g. ``app.internal``), where
-          the public suffix list cannot bound a safe subtree.
-
-        Dot-anchored, PSL-based matching keeps lookalikes out whatever the mode:
-        ``bbc.com.evil.com``, ``evil-bbc.com``, ``notbbc.com`` and ``xbbc.com``
-        are never in a ``bbc.com`` scope. ``bbc.co.uk`` is a registrable apex
-        (not a subdomain of ``co.uk``), so it gets its own subtree.
-
-        ``exact_host=True`` overrides ``include_subdomains=True`` and
-        keeps the scope narrow.
-        """
-        del include_subdomains  # deprecated no-op: subtree scope is the default
-        host = target_host(target)
+        IP literals, loopback names, and hosts without a registrable public
+        suffix always remain exact-host scopes. exact_host=True overrides
+        include_subdomains=True and keeps the scope narrow. Matching is
+        dot-anchored and public-suffix-aware, so lookalike domains are rejected.
+        """        host = target_host(target)
         if not host:
             raise ValueError(f"cannot derive scope: {target!r} has no host")
         # An explicit host:port locks the scope to that port; a bare host does
