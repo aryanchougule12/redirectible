@@ -1901,8 +1901,8 @@ _INDEX_HTML = _INDEX_HTML.replace(
 
 # Serve executable client code separately from the document. This avoids
 # dependence on inline-script permissions and makes browser loading observable.
-_SCRIPT_OPEN = "<script>\\n"
-_SCRIPT_CLOSE = "\\n</script>"
+_SCRIPT_OPEN = "<script>" + chr(10)
+_SCRIPT_CLOSE = chr(10) + "</script>"
 _script_start = _INDEX_HTML.index(_SCRIPT_OPEN)
 _script_body_start = _script_start + len(_SCRIPT_OPEN)
 _script_end = _INDEX_HTML.index(_SCRIPT_CLOSE, _script_body_start)
