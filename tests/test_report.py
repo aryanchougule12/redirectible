@@ -113,6 +113,9 @@ def test_post_request_details_are_saved_for_reproduction(tmp_path: Path) -> None
     script = _repro_sh(finding)
     assert "--request POST" in script
     assert "--data-binary @request-body.bin" in script
+    assert "[REDACTED]" not in script
+    assert "Supply them manually" in script
+    assert "x-session" in script
 
     bundle = write_finding_bundle(finding, tmp_path / "findings")
     assert (bundle.directory / "request-body.bin").read_bytes() == body
