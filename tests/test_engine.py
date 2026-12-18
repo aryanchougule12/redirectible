@@ -63,8 +63,8 @@ EXPECTED_TIER: dict[str, Tier] = {
     "/vuln/hostname_endswith": Tier.L2_CHAIN,
     # JS sink: a browser is needed to follow it, so only the entry surface fires.
     "/vuln/sink_js": Tier.L1_HEADER,
-    # Dangerous scheme: client-side code exec, not an off-site navigation.
-    "/vuln/sink_dangerous": Tier.L0_CANDIDATE,
+    # JS sink: browser-truth candidate only; script execution needs marker proof.
+    "/vuln/sink_dangerous": Tier.L1_HEADER,
     # Without a real browser, nonce-bearing payloads are confirmed by the
     # static redirect chain (L2); canary observation is tested separately.
     "/vuln/path_redirect": Tier.L2_CHAIN,
@@ -476,7 +476,7 @@ async def test_sink_dangerous_is_only_a_candidate_without_browser_proof() -> Non
     findings = await _scanner().scan_param(_entry(e), e.param, TRUSTED_BASE)
     assert findings
     finding = findings[0]
-    assert finding.confidence_tier == Tier.L0_CANDIDATE
+    assert finding.confidence_tier == Tier.L1_HEADER
     assert finding.surface == "js_sink"
     assert finding.dangerous is False
     assert finding.script_execution_confirmed is False

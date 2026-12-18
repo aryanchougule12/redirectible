@@ -189,6 +189,22 @@ def _candidates_for(
             include_unscored=True,
             depth=1,
         )
+        # A browser-required pack must gate the generic JavaScript marker too,
+        # even when ranking filters its original alert-shaped payload out.
+        if requires_browser:
+            candidates = [
+                Candidate(
+                    candidate.payload,
+                    candidate.result,
+                    candidate.nonce,
+                    candidate.shape_index,
+                    requires_browser=True,
+                    script_marker=candidate.script_marker,
+                )
+                if candidate.script_marker is not None
+                else candidate
+                for candidate in candidates
+            ]
         seen = {candidate.payload for candidate in candidates}
         for item in ranked:
             if urlsplit(item.payload).scheme.lower() == "javascript":
