@@ -7,6 +7,7 @@ Subcommands:
 * ``canary serve`` -- run the out-of-band canary sink as a real HTTP server.
 * ``lab serve``    -- run the ground-truth vulnerable lab as a real server.
 * ``bench``        -- (Step 6) score the engine against the lab manifest.
+* ``payload-packs`` -- list versioned, evidence-linked mutation packs.
 * ``tui``          -- live interactive terminal UI over the streaming pipeline.
 * ``web``          -- local browser dashboard with live findings over a socket.
 * ``version``      -- print the installed version.
@@ -1037,6 +1038,47 @@ def web(
     from .web import run_web
 
     run_web(port, open_browser=open_browser)
+
+
+@app.command("payload-packs")
+def payload_packs(
+    as_json: Annotated[
+        bool, typer.Option("--json", help="Emit the full catalogue as JSON.")
+    ] = False,
+) -> None:
+    """List versioned payload packs, sources, and verification requirements.
+
+    This command only reads local metadata; it does not generate probes or
+    perform network requests.
+    """
+    import json
+
+    from .mutators.packs import (
+        PAYLOAD_PACKS,
+        PAYLOAD_TECHNIQUES,
+        payload_pack_document,
+        validate_payload_catalogue,
+    )
+
+    validate_payload_catalogue()
+    if as_json:
+        typer.echo(json.dumps(payload_pack_document(), indent=2, ensure_ascii=False))
+        return
+
+    techniques = {technique.id: technique for technique in PAYLOAD_TECHNIQUES}
+    for pack in PAYLOAD_PACKS:
+        typer.echo(f"{pack.id} v{pack.version} [{pack.status}]")
+        typer.echo(f"  {pack.title}")
+        typer.echo(f"  {pack.description}")
+        for technique_id in pack.technique_ids:
+            technique = techniques[technique_id]
+            browser = " · browser required" if technique.requires_browser else ""
+            typer.echo(
+                f"  - {technique.id} ({technique.verification}{browser})"
+            )
+            typer.echo(f"    {technique.summary}")
+            typer.echo(f"    regression: {technique.regression_test}")
+        typer.echo("")
 
 
 @app.command()
