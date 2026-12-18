@@ -46,6 +46,7 @@ from itertools import count
 from typing import Protocol
 
 from ..differential.origin import Origin
+from ..discovery.active.crawler import CrawlEvent, CrawlSource
 from ..discovery.filter import (
     Candidate,
     candidate_key,
@@ -84,9 +85,12 @@ class Stat:
     * ``kind="offscope"`` -- one distinct **off-scope** URL (``url``) a crawl saw
       referenced. It is surfaced display-only and **never fetched**, so it never
       enters the candidate/scan queues. ``source`` is the crawl that saw it.
-    * ``kind="scope"`` -- the live scope just widened (an operator promote);
-      ``scope`` carries the new :meth:`~redirectible.engine.scope.Scope.describe`
-      string so a front-end can update its header and move a host in-scope.
+    * ``kind="reference"`` / ``kind="crawl"`` -- crawler references and lifecycle
+      decisions, including URLs refused by scope or robots before any page fetch.
+    * ``kind="classification"`` -- whether an in-scope URL qualified as a real
+      redirect candidate, was deduplicated, or hit the candidate cap.
+    * ``kind="scan"`` -- candidate scan lifecycle (queued, scanning, completed,
+      or unreachable).
 
     This is read-only telemetry for a live front-end (the TUI/dashboard). It
     never changes which URLs are fetched or which findings are produced, so the
@@ -109,6 +113,19 @@ class Stat:
     url: str = ""
     #: For ``kind="scope"``: the new scope's describe() string. Empty otherwise.
     scope: str = ""
+    #: Crawler graph metadata. None/empty for non-crawl events.
+    depth: int | None = None
+    parent_url: str | None = None
+    scope_status: str = ""
+    crawl_status: str = ""
+    reason: str = ""
+    http_status: int | None = None
+    content_type: str = ""
+    links_found: int = 0
+    reference_type: str = ""
+    candidate_status: str = ""
+    scan_status: str = ""
+    param: str = ""
 
 
 StatFn = Callable[["Stat"], None]
@@ -250,20 +267,37 @@ async def run_hunt_stream(
     # sees referenced; it is surfaced display-only and NEVER fetched (it never
     # touches raw_q / cand_q / scan_q). Deduped globally through the shared seen
     # set so the same tracker referenced from many pages is reported once.
-    from ..discovery.active.crawler import CrawlSource
-
     def on_offscope(url: str, _source_url: str) -> None:
         if not seen.first_time(("offscope", url)):
             return
         counters.offscope += 1
         emit_stat(Stat(kind="offscope", url=url, source="crawl"))
 
-    def attach_offscope(src: UrlSource) -> None:
+    def on_crawl_event(event: CrawlEvent) -> None:
+        emit_stat(
+            Stat(
+                kind=event.kind,
+                source="crawl",
+                url=event.url,
+                depth=event.depth,
+                parent_url=event.parent_url,
+                scope_status=event.scope_status,
+                crawl_status=event.crawl_status,
+                reason=event.reason,
+                http_status=event.http_status,
+                content_type=event.content_type,
+                links_found=event.links_found,
+                reference_type=event.reference_type,
+            )
+        )
+
+    def attach_crawl_telemetry(src: UrlSource) -> None:
         if isinstance(src, CrawlSource):
             src.on_offscope = on_offscope
+            src.on_event = on_crawl_event
 
     for s in sources:
-        attach_offscope(s)
+        attach_crawl_telemetry(s)
 
     # Active-fuzz bookkeeping (all touched only inside the single filter worker,
     # so no lock is needed): real params already seen per endpoint template (so a
@@ -435,13 +469,41 @@ async def run_hunt_stream(
                     await scan_q.put(_ScanItem(sort=1 << 30, seq=next(seq)))
                 return
             url = item
-            for name, priority in qualifying_params(url):
+            matches = qualifying_params(url)
+            if not matches:
+                emit_stat(
+                    Stat(
+                        kind="classification",
+                        url=url,
+                        candidate_status="not_candidate",
+                        reason="no_redirect_like_query_parameter",
+                    )
+                )
+            else:
+                emit_stat(
+                    Stat(
+                        kind="classification",
+                        url=url,
+                        candidate_status="qualified",
+                        reason=",".join(name for name, _priority in matches),
+                    )
+                )
+            for name, priority in matches:
                 counters.qualifying += 1
                 if not seen.first_time(("cand", *candidate_key(url, name))):
                     continue
                 if fuzz.enabled:
                     real_by_tpl.setdefault(url_template(url), set()).add(name.lower())
                 if capped:
+                    emit_stat(
+                        Stat(
+                            kind="classification",
+                            url=url,
+                            candidate_status="candidate_limit",
+                            reason="max_candidates_reached",
+                            param=name,
+                        )
+                    )
                     continue
                 cand = Candidate(url=url, param=name, priority=priority)
                 counters.candidates += 1
@@ -490,6 +552,14 @@ async def run_hunt_stream(
             cand = item.candidate
             counters.scanning += 1
             emit_funnel()
+            emit_stat(
+                Stat(
+                    kind="scan",
+                    url=cand.url,
+                    param=cand.param or "",
+                    scan_status="scanning",
+                )
+            )
             # A transport failure on one candidate is non-fatal: count it and
             # move on. The worker exits ONLY on the _STOP sentinel above. A
             # non-transport exception is a real bug and propagates.
@@ -497,10 +567,27 @@ async def run_hunt_stream(
                 group = await scanner.scan_param(
                     cand.url, cand.param, trusted_base, synthetic=cand.synthetic
                 )
-            except ProbeError:
+            except ProbeError as exc:
                 counters.unreachable += 1
                 emit_funnel()
+                emit_stat(
+                    Stat(
+                        kind="scan",
+                        url=cand.url,
+                        param=cand.param or "",
+                        scan_status="unreachable",
+                        reason=str(exc),
+                    )
+                )
                 continue
+            emit_stat(
+                Stat(
+                    kind="scan",
+                    url=cand.url,
+                    param=cand.param or "",
+                    scan_status="completed",
+                )
+            )
             for finding in group:
                 await findings_q.put(finding)
 
