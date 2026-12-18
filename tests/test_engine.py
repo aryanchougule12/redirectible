@@ -20,6 +20,8 @@ import pytest
 
 from redirectible.canary.sink import create_sink_app, mint_nonce
 from redirectible.differential.origin import Origin
+from redirectible.differential.browser import resolve_navigation
+from redirectible.engine.chain import StopReason, resolve_chain
 from redirectible.engine.browser_verify import browser_check, playwright_available
 from redirectible.engine.canary_payload import nonce_payloads
 from redirectible.engine.controls import baseline_control, negative_control
@@ -39,22 +41,21 @@ from redirectible.lab.manifest import CANARY_HOST, CANARY_IP, MANIFEST, LabEndpo
 TRUSTED_BASE = Origin("https", "trusted.com", None)
 LAB_AUTHORITY = "lab.test"
 
-#: Ground-truth confidence tier each vulnerable endpoint should reach. Kept here
-#: rather than in the Step 3 manifest to avoid churning that committed contract;
-#: it may fold into the manifest in a later step.
+#: Ground-truth tier each endpoint should reach without enabling Playwright.
+#: L4 is tested separately with a browser stub that emits a genuine canary hit.
 EXPECTED_TIER: dict[str, Tier] = {
-    "/vuln/startswith": Tier.L4_OOB_PROVEN,
-    "/vuln/substring": Tier.L4_OOB_PROVEN,
-    "/vuln/regex_subdomain": Tier.L4_OOB_PROVEN,
-    "/vuln/decode_once": Tier.L4_OOB_PROVEN,
-    "/vuln/denylist_double_slash": Tier.L4_OOB_PROVEN,
-    "/vuln/denylist_protocol": Tier.L4_OOB_PROVEN,
-    "/vuln/denylist_http_prefix": Tier.L4_OOB_PROVEN,
-    "/vuln/sink_location": Tier.L4_OOB_PROVEN,
-    "/vuln/sink_refresh": Tier.L4_OOB_PROVEN,
-    "/vuln/sink_meta": Tier.L4_OOB_PROVEN,
-    "/vuln/sink_chain_3hop": Tier.L4_OOB_PROVEN,
-    "/vuln/sink_authed": Tier.L4_OOB_PROVEN,
+    "/vuln/startswith": Tier.L2_CHAIN,
+    "/vuln/substring": Tier.L2_CHAIN,
+    "/vuln/regex_subdomain": Tier.L2_CHAIN,
+    "/vuln/decode_once": Tier.L2_CHAIN,
+    "/vuln/denylist_double_slash": Tier.L2_CHAIN,
+    "/vuln/denylist_protocol": Tier.L2_CHAIN,
+    "/vuln/denylist_http_prefix": Tier.L2_CHAIN,
+    "/vuln/sink_location": Tier.L2_CHAIN,
+    "/vuln/sink_refresh": Tier.L2_CHAIN,
+    "/vuln/sink_meta": Tier.L2_CHAIN,
+    "/vuln/sink_chain_3hop": Tier.L2_CHAIN,
+    "/vuln/sink_authed": Tier.L2_CHAIN,
     # Authority-suffix idioms admit no clean nonce path: computed, not observed.
     "/vuln/netloc_endswith": Tier.L2_CHAIN,
     "/vuln/hostname_endswith": Tier.L2_CHAIN,
@@ -62,24 +63,20 @@ EXPECTED_TIER: dict[str, Tier] = {
     "/vuln/sink_js": Tier.L1_HEADER,
     # Dangerous scheme: client-side code exec, not an off-site navigation.
     "/vuln/sink_dangerous": Tier.L0_CANDIDATE,
-    # Part 2 injection surfaces. Path/body/HPP/array all carry a full canary
-    # nonce payload, so each is observed out-of-band (L4). The header surface
-    # reflects a bare host (X-Forwarded-Host: <host>) that cannot carry a nonce,
-    # so it confirms by followed chain only (L2).
-    "/vuln/path_redirect": Tier.L4_OOB_PROVEN,
-    "/vuln/post_redirect": Tier.L4_OOB_PROVEN,
-    "/vuln/hpp_last": Tier.L4_OOB_PROVEN,
-    "/vuln/array_param": Tier.L4_OOB_PROVEN,
+    # Without a real browser, nonce-bearing payloads are confirmed by the
+    # static redirect chain (L2); canary observation is tested separately.
+    "/vuln/path_redirect": Tier.L2_CHAIN,
+    "/vuln/post_redirect": Tier.L2_CHAIN,
+    "/vuln/hpp_last": Tier.L2_CHAIN,
+    "/vuln/array_param": Tier.L2_CHAIN,
     "/vuln/header_xfh": Tier.L2_CHAIN,
-    # Part 3 payload families. Both carry a full canary nonce payload that lands
-    # on a clean /<nonce> (the IP on the canary IP, the Unicode host on the
-    # canary host), so each is observed out-of-band (L4).
-    "/vuln/ip_numeric": Tier.L4_OOB_PROVEN,
-    "/vuln/unicode_denylist": Tier.L4_OOB_PROVEN,
-    "/vuln/oauth_authorize": Tier.L4_OOB_PROVEN,
-    # Part 5 browser-engine differential: a path-relative '/\\host' the guard
-    # allows and a browser folds to '//host', landing on a clean /<nonce> (L4).
-    "/vuln/relative_path_backslash": Tier.L4_OOB_PROVEN,
+    # Part 3 payload families are statically confirmed at L2 in this no-browser
+    # benchmark; L4 requires a real browser to hit the canary.
+    "/vuln/ip_numeric": Tier.L2_CHAIN,
+    "/vuln/unicode_denylist": Tier.L2_CHAIN,
+    "/vuln/oauth_authorize": Tier.L2_CHAIN,
+    # Part 5 path-relative backslash differential is statically confirmed at L2.
+    "/vuln/relative_path_backslash": Tier.L2_CHAIN,
 }
 
 
@@ -113,6 +110,33 @@ def _scanner(
         canary_fetcher=canary if canary is not None else _canary_fetcher(),
         browser_check=browser,
     )
+
+
+def _simulated_browser_check(canary: Fetcher) -> BrowserCheck:
+    """Simulate the browser boundary for deterministic offline proof tests.
+
+    The production verifier never sends a hit to the canary. This test-only
+    browser follows the target's redirect chain and performs the final request,
+    exactly as a browser navigation would.
+    """
+
+    async def check(url: str) -> BrowserResult:
+        chain = await resolve_chain(_lab_fetcher(), url)
+        final = chain.final_origin
+        if chain.stop_reason != StopReason.OFF_SITE or final is None:
+            return BrowserResult(L3Outcome.FAILED, final_host=final.host if final else None)
+        if final.host not in {CANARY_HOST, CANARY_IP}:
+            return BrowserResult(L3Outcome.FAILED, final_host=final.host)
+        last = chain.hops[-1]
+        assert last.target is not None
+        _, path = resolve_navigation(last.target, last.url)
+        await canary.fetch(
+            f"http://canary{path}",
+            {"referer": last.url, "user-agent": "redirectible-test-browser"},
+        )
+        return BrowserResult(L3Outcome.PASSED, final_host=final.host, detail=last.target)
+
+    return check
 
 
 def _endpoint(path: str) -> LabEndpoint:
@@ -151,7 +175,8 @@ async def test_safe_endpoint_yields_no_finding(path: str) -> None:
 
 async def test_l4_canary_logs_nonce_with_referer(tmp_path: Path) -> None:
     log_path = tmp_path / "canary.jsonl"
-    scanner = _scanner(canary=_canary_fetcher(log_path))
+    canary = _canary_fetcher(log_path)
+    scanner = _scanner(canary=canary, browser=_simulated_browser_check(canary))
     e = _endpoint("/vuln/startswith")
     findings = await scanner.scan_param(_entry(e), e.param, TRUSTED_BASE)
     assert findings
@@ -178,23 +203,39 @@ async def test_end_to_end_l3_and_l4() -> None:
     e = _endpoint("/vuln/sink_location")
     nonce = mint_nonce()
     payload = nonce_payloads(CANARY_HOST, nonce, "trusted.com")[0]  # userinfo shape
+    canary = _canary_fetcher()
     v = await verify(
         _lab_fetcher(),
         _entry(e),
         e.param,
         payload,
         CANARY_HOST,
-        canary_fetcher=_canary_fetcher(),
+        canary_fetcher=canary,
         canary_nonce=nonce,
-        browser_check=browser_check,
+        browser_check=_simulated_browser_check(canary),
     )
-    # L4 is proven fully offline regardless of the browser.
+    assert v.reached[Tier.L3_BROWSER]
     assert v.reached[Tier.L4_OOB_PROVEN]
     assert v.canary_seen is True
-    # L3 either passed (a real Chromium is present) or skipped (the fallback).
-    assert v.l3_outcome in (L3Outcome.PASSED, L3Outcome.SKIPPED)
-    if not playwright_available() or v.l3_outcome is L3Outcome.SKIPPED:
-        assert not v.reached[Tier.L3_BROWSER]
+
+
+async def test_l4_is_not_claimed_without_browser_originated_canary_hit() -> None:
+    e = _endpoint("/vuln/sink_location")
+    nonce = mint_nonce()
+    payload = nonce_payloads(CANARY_HOST, nonce, "trusted.com")[0]
+
+    async def claims_landing_but_does_not_fetch(_url: str) -> BrowserResult:
+        return BrowserResult(L3Outcome.PASSED, final_host=CANARY_HOST)
+
+    v = await verify(
+        _lab_fetcher(), _entry(e), e.param, payload, CANARY_HOST,
+        canary_fetcher=_canary_fetcher(), canary_nonce=nonce,
+        browser_check=claims_landing_but_does_not_fetch,
+    )
+    assert v.reached[Tier.L3_BROWSER]
+    assert not v.reached[Tier.L4_OOB_PROVEN]
+    assert v.canary_seen is False
+    assert v.canary_hit is None
 
 
 async def test_l3_browser_check_skips_without_chromium() -> None:
@@ -252,12 +293,12 @@ async def test_sink_authed_only_confirms_with_session() -> None:
     # Without the session header the endpoint exposes no sink: no finding.
     without = await scanner.scan_param(_entry(e), e.param, TRUSTED_BASE)
     assert without == []
-    # With the session marker it confirms at L4.
+    # With the session marker the redirect chain confirms at L2; no browser is attached.
     with_session = await _scanner().scan_param(
         _entry(e), e.param, TRUSTED_BASE, headers=_headers(e)
     )
     assert with_session
-    assert with_session[0].confidence_tier == Tier.L4_OOB_PROVEN
+    assert with_session[0].confidence_tier == Tier.L2_CHAIN
 
 
 async def test_sink_dangerous_escalates_to_xss() -> None:
@@ -276,7 +317,10 @@ async def test_oauth_authorize_proves_code_theft() -> None:
     # redirect_uri; the canary sink independently logs ?code= landing on the
     # attacker host, so the impact is proven OAuth code theft, not inferred.
     e = _endpoint("/vuln/oauth_authorize")
-    findings = await _scanner().scan_param(_entry(e), e.param, TRUSTED_BASE)
+    canary = _canary_fetcher()
+    findings = await _scanner(
+        canary=canary, browser=_simulated_browser_check(canary)
+    ).scan_param(_entry(e), e.param, TRUSTED_BASE)
     assert findings
     f = findings[0]
     assert f.confidence_tier == Tier.L4_OOB_PROVEN
