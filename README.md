@@ -387,9 +387,10 @@ The dashboard's **Crawl graph** is a navigable canvas, not a fixed diagram:
   `--max-urls` continues to cap page-crawl scheduling, not reference capture.
 
 Depth is a hop count from the seed (seed = depth 0). Pages at the configured
-maximum depth are eligible for candidate classification but are not expanded
-to discover another depth. The graph marks this explicitly as
-`depth_limit`, rather than implying the page body was fetched.
+maximum depth are fetched and expanded so their outgoing references remain
+visible. Those child references are recorded one level beyond the limit with
+`depth_limit` and are not queued or fetched. For example, max depth 10 fetches
+pages at depths 0 through 10 and records depth-11 references as terminal nodes.
 
 ```bash
 redirectible web --port 8090   # then open http://127.0.0.1:8090/
