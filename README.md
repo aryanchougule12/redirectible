@@ -366,6 +366,31 @@ box is required before any run, and **Stop** triggers the same graceful drain.
 Like the TUI it is front-end only — it drives `run_hunt_stream` and duplicates
 no scan logic.
 
+The dashboard's **Crawl graph** is a navigable canvas, not a fixed diagram:
+- Scroll to zoom toward the pointer, drag to pan, use **Fit graph** to return to
+  an overview, and use URL search to focus a discovered node. Double-click a
+  node to focus it; the minimap provides navigation across large graphs.
+- At overview scale, URL groups are clustered. Zooming in reveals individual
+  URLs and their directed parent→child edges. A URL referenced by several pages
+  remains one node with multiple incoming edges.
+- **Reference inventory** records observed navigation and resource references
+  with their parent, depth, and extraction type (for example, `anchor`,
+  `form_action`, `script_src`, `image_src`, or `inline_script`). Static
+  assets remain visible as references but do not enter the page-crawl queue.
+- **Crawl inventory** shows the later decisions and outcomes: scope, robots,
+  URL/depth budget, HTTP status, content type, expansion, candidate
+  classification, and scan status. The graph distinguishes discovered from
+  fetched and expanded URLs.
+- Scope and robots decisions remain enforced. A robots-blocked or off-scope
+  reference is visible for diagnosis but is never fetched by the crawler. The
+  reference stream has a separate bounded cap of 100,000 parent→URL edges;
+  `--max-urls` continues to cap page-crawl scheduling, not reference capture.
+
+Depth is a hop count from the seed (seed = depth 0). Pages at the configured
+maximum depth are eligible for candidate classification but are not expanded
+to discover another depth. The graph marks this explicitly as
+`depth_limit`, rather than implying the page body was fetched.
+
 ```bash
 redirectible web --port 8090   # then open http://127.0.0.1:8090/
 ```
