@@ -548,6 +548,60 @@ _INDEX_HTML = """<!DOCTYPE html>
   .off-n { color: #8a7a52; }
   .off-row button { background: #6b4e1f; color: #fff; padding: 3px 9px; font-size: 11px; }
   .off-row button:disabled { opacity: 0.5; }
+  #workspace { margin: 0 12px 14px; border: 1px solid #263040; border-radius: 7px;
+              background: #0e1116; }
+  #workspace-tabs { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px;
+                    border-bottom: 1px solid #263040; }
+  .workspace-tab { background: #151c27; color: #9eabc0; border: 1px solid #2a3546;
+                   padding: 6px 12px; }
+  .workspace-tab.active { background: #1b2a3d; border-color: #4b739b; color: #dceeff; }
+  .workspace-view { display: none; padding: 10px; }
+  .workspace-view.active { display: block; }
+  #graph-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 7px;
+                    margin-bottom: 9px; }
+  #graph-toolbar input { width: min(460px, 55vw); min-width: 220px; }
+  #graph-toolbar button, .inventory-toolbar button { background: #1a2635; color: #c9d7e8;
+                    border: 1px solid #33445a; padding: 5px 10px; }
+  #graph-count, .muted { color: #78889e; font-size: 12px; }
+  #graph-stage { position: relative; height: min(68vh, 760px); min-height: 440px;
+                 overflow: hidden; border: 1px solid #263040; border-radius: 5px;
+                 background: #090d13; }
+  #crawl-graph { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; }
+  #crawl-graph.dragging { cursor: grabbing; }
+  #graph-map-wrap { position: absolute; right: 12px; bottom: 12px; padding: 5px;
+                    border: 1px solid #33445a; border-radius: 5px;
+                    background: rgba(11, 16, 24, .92); }
+  #graph-map { display: block; width: 220px; height: 112px; cursor: crosshair; }
+  #graph-map-label { color: #78889e; font-size: 10px; padding: 0 3px 3px; }
+  #graph-help { position: absolute; left: 12px; bottom: 12px; color: #78889e;
+                background: rgba(11, 16, 24, .88); padding: 6px 8px;
+                border: 1px solid #263040; border-radius: 4px; font-size: 11px; }
+  #graph-meta { display: grid; grid-template-columns: minmax(0,1fr) 340px; gap: 10px;
+                margin-top: 9px; }
+  .graph-card { min-width: 0; border: 1px solid #263040; border-radius: 5px;
+                background: #0b0f15; padding: 9px; }
+  .graph-card h3 { margin: 0 0 7px; color: #9eabc0; font-size: 12px; font-weight: 600; }
+  #graph-details { white-space: pre-wrap; overflow-wrap: anywhere; color: #b9c7da;
+                   font-size: 11px; max-height: 150px; overflow: auto; }
+  .graph-legend { display: flex; flex-wrap: wrap; gap: 12px; color: #8d9bb0;
+                  font-size: 11px; margin: 8px 2px 0; }
+  .legend-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+                margin-right: 4px; }
+  .inventory-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+                       margin-bottom: 8px; }
+  .inventory-toolbar input { width: min(480px, 60vw); }
+  .inventory-wrap { max-height: 65vh; overflow: auto; border: 1px solid #263040;
+                    border-radius: 5px; }
+  .inventory-wrap table { min-width: 100%; }
+  .inventory-wrap td { max-width: 430px; overflow-wrap: anywhere; vertical-align: top; }
+  .inventory-wrap tbody tr { cursor: pointer; }
+  .inventory-wrap tbody tr:hover { background: #141b26; }
+  .status-pill { display: inline-block; border-radius: 3px; padding: 1px 5px;
+                 background: #182434; color: #9fc8eb; font-size: 10px; }
+  @media (max-width: 900px) {
+    #graph-meta { grid-template-columns: 1fr; }
+    #graph-stage { height: 58vh; }
+  }
 </style>
 </head>
 <body>
@@ -630,6 +684,74 @@ _INDEX_HTML = """<!DOCTYPE html>
     <div id="detail">Select a finding to see its evidence.</div>
   </section>
 </main>
+<section id="workspace">
+  <div id="workspace-tabs">
+    <button class="workspace-tab active" data-view="graph">Crawl graph</button>
+    <button class="workspace-tab" data-view="references">Reference inventory</button>
+    <button class="workspace-tab" data-view="crawl">Crawl inventory</button>
+  </div>
+  <div id="view-graph" class="workspace-view active">
+    <div id="graph-toolbar">
+      <input type="text" id="graph-search" placeholder="Find a URL and focus its node…" />
+      <button id="graph-find">Find</button>
+      <button id="graph-fit">Fit graph</button>
+      <button id="graph-minus" title="Zoom out">−</button>
+      <button id="graph-plus" title="Zoom in">+</button>
+      <span id="graph-count" aria-live="polite">0 nodes · 0 links</span>
+    </div>
+    <div id="graph-stage">
+      <canvas id="crawl-graph" aria-label="Interactive crawl graph. Drag to pan, scroll to zoom, click a node to inspect it."></canvas>
+      <div id="graph-map-wrap">
+        <div id="graph-map-label">OVERVIEW · click to navigate</div>
+        <canvas id="graph-map"></canvas>
+      </div>
+      <div id="graph-help">Scroll: zoom · Drag: pan · Click: inspect · Double-click: focus branch</div>
+    </div>
+    <div class="graph-legend">
+      <span><i class="legend-dot" style="background:#50a8d8"></i>Queued / discovered</span>
+      <span><i class="legend-dot" style="background:#36b878"></i>Expanded</span>
+      <span><i class="legend-dot" style="background:#e1ae52"></i>Robots / limit blocked</span>
+      <span><i class="legend-dot" style="background:#8593a6"></i>Off-scope / not crawled</span>
+      <span><i class="legend-dot" style="background:#e36c70"></i>Failed</span>
+      <span><i class="legend-dot" style="background:#b88ae8"></i>Scanning</span>
+    </div>
+    <div id="graph-meta">
+      <div class="graph-card">
+        <h3>Selected URL</h3>
+        <div id="graph-details">Select a node to inspect its parent, depth, crawl decision, response and scan status.</div>
+      </div>
+      <div class="graph-card">
+        <h3>Graph model</h3>
+        <div id="graph-model" class="muted">Depth is link-hop distance from the seed. Shared URLs are represented by one node with multiple parent edges. References are recorded before crawl authorization.</div>
+      </div>
+    </div>
+  </div>
+  <div id="view-references" class="workspace-view">
+    <div class="inventory-toolbar">
+      <input type="text" id="reference-search" placeholder="Filter URL or parent URL…" />
+      <span id="reference-count" class="muted">0 references</span>
+    </div>
+    <div class="inventory-wrap">
+      <table><thead><tr>
+        <th>Referenced URL</th><th>Parent page</th><th>Depth</th><th>Scope</th>
+        <th>Crawl decision</th><th>Reason</th>
+      </tr></thead><tbody id="reference-rows"></tbody></table>
+    </div>
+    <div class="muted">A reference is an observed link, not proof that the destination was fetched or authorized. Repeated links from different parents remain separate edges.</div>
+  </div>
+  <div id="view-crawl" class="workspace-view">
+    <div class="inventory-toolbar">
+      <input type="text" id="crawl-search" placeholder="Filter URL, status or reason…" />
+      <span id="crawl-count" class="muted">0 URLs</span>
+    </div>
+    <div class="inventory-wrap">
+      <table><thead><tr>
+        <th>URL</th><th>Depth</th><th>HTTP</th><th>Content type</th>
+        <th>Expansion</th><th>Candidate</th><th>Scan</th><th>Stop reason</th>
+      </tr></thead><tbody id="crawl-rows"></tbody></table>
+    </div>
+  </div>
+</section>
 <script>
 const SOURCES = __SOURCE_KEYS__;
 const $ = (id) => document.getElementById(id);
