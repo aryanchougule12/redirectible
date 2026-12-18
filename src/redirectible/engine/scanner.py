@@ -151,6 +151,19 @@ def _candidates_for(
         seen = {candidate.payload for candidate in candidates}
         for item in ranked:
             if item.payload in seen:
+                if requires_browser:
+                    candidates = [
+                        Candidate(
+                            candidate.payload,
+                            candidate.result,
+                            candidate.nonce,
+                            candidate.shape_index,
+                            requires_browser=True,
+                        )
+                        if candidate.payload == item.payload
+                        else candidate
+                        for candidate in candidates
+                    ]
                 continue
             candidates.append(
                 Candidate(

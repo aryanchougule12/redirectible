@@ -93,6 +93,38 @@ def test_payload_packs_cli_json_is_machine_readable(runner: CliRunner) -> None:
     )
 
 
+def test_browser_required_payload_pack_is_rejected_before_network(
+    runner: CliRunner, lab_target: _CountingTarget
+) -> None:
+    res = runner.invoke(
+        cli.app,
+        [
+            "scan", LAB_URL, "--param", "next", "--authorized",
+            "--payload-pack", "whatwg-control-strip",
+        ],
+    )
+    assert res.exit_code == 2
+    assert "--browser" in res.output
+    assert lab_target.built == 0
+
+
+def test_stable_payload_pack_can_be_opted_into_without_browser(
+    runner: CliRunner, lab_target: _CountingTarget, tmp_path: Path
+) -> None:
+    out = tmp_path / "pack-report"
+    res = runner.invoke(
+        cli.app,
+        [
+            "scan", LAB_URL, "--param", "next", "--trusted-base", TRUSTED,
+            "--authorized", "--rate", "0", "--payload-pack", "url-authority",
+            "--pack-max", "1", "--out", str(out),
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    assert lab_target.built == 1
+    assert (out / "findings.json").is_file()
+
+
 def test_version(runner: CliRunner) -> None:
     from importlib.metadata import version as _v
 

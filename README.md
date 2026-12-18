@@ -196,9 +196,10 @@ The pack API (`generate_from_packs` / `generate_ranked_from_packs`) performs
 local generation and differential ranking only; it does not send requests.
 The repeatable `--payload-pack` option explicitly opts selected packs into
 `scan` or `hunt`. The default payload set is unchanged. Browser-required
-packs are rejected unless `--browser` is enabled, and their candidates are
-accepted only when the browser rung actually passes. `--pack-max` caps the
-generated candidates per injection surface (default 25). Every resulting live
+packs are rejected unless `--browser` is enabled, and their candidates (including
+any duplicates already present in the baseline generator) are accepted only when
+the browser rung actually passes. `--pack-max` caps the generated candidates
+from all selected packs per injection surface (default 25). Every resulting live
 request still passes the scanner's authorization acknowledgement, scope gate,
 shared rate limiter, and verification ladder.
 

@@ -30,6 +30,7 @@ from redirectible.mutators.packs import (
     payload_pack_document,
     resolve_mutators,
     validate_payload_catalogue,
+    validate_payload_pack_selection,
 )
 
 CTX = MutationContext(trusted_host="trusted.com", canary_host="evil.example")
@@ -196,6 +197,16 @@ def test_pack_selection_is_ordered_deduplicated_and_rejects_unknown_ids() -> Non
     assert selected[-1] == "ip_encodings"
     with pytest.raises(ValueError, match="unknown payload pack"):
         resolve_mutators(["not-a-pack"])
+
+
+def test_browser_required_pack_needs_explicit_browser_verification() -> None:
+    with pytest.raises(ValueError, match="--browser"):
+        validate_payload_pack_selection(
+            ["whatwg-control-strip"], browser_enabled=False
+        )
+    validate_payload_pack_selection(
+        ["whatwg-control-strip"], browser_enabled=True
+    )
 
 
 def test_default_generation_excludes_experimental_mutators() -> None:
