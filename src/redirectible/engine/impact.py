@@ -112,7 +112,12 @@ def credentials_in_query(query: str) -> list[str]:
     Run against the canary sink's recorded hit query: any key returned is a
     secret the attacker host actually received.
     """
-    present = {k.lower() for k in parse_qs(query, keep_blank_values=True)}
+    values = parse_qs(query, keep_blank_values=False)
+    present = {
+        key.lower()
+        for key, items in values.items()
+        if any(value.strip() for value in items)
+    }
     return [k for k in sorted(CREDENTIAL_QUERY_KEYS) if k in present]
 
 
@@ -142,9 +147,22 @@ def classify_impact(finding: Finding) -> Impact:
             ),
         )
 
-    # 2. A credential the canary independently logged at the attacker host:
-    #    proven exfiltration, no inference.
-    leaked = credentials_in_query(finding.canary_hit["query"]) if finding.canary_hit else []
+    # 2. A credential is proven only when the exact nonce was independently
+    #    observed at the exact canary path, and the finding is marked L4.
+    hit = finding.canary_hit
+    valid_canary_evidence = (
+        finding.confidence_tier.value >= 4
+        and finding.canary_seen
+        and bool(finding.canary_nonce)
+        and hit is not None
+        and hit.get("nonce") == finding.canary_nonce
+        and hit.get("path") == f"/{finding.canary_nonce}"
+    )
+    leaked = (
+        credentials_in_query(str(hit.get("query", "")))
+        if valid_canary_evidence and hit is not None
+        else []
+    )
     if leaked:
         keys = ", ".join(f"`{k}`" for k in leaked)
         proof = (
