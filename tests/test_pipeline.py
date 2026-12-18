@@ -165,6 +165,68 @@ class _FixedSource:
             yield url
 
 
+async def test_candidate_telemetry_tracks_queue_admission_and_scan_lifecycle() -> None:
+    from redirectible.engine.pipeline import Stat
+
+    url = f"https://{_HOST}/go?next=/account&returnTo=/home"
+    scoped = _scoped_lab()
+    stats: list[Stat] = []
+    await run_hunt_stream(
+        scope=Scope.resolve(_HOST),
+        sources=[_FixedSource("fixture", [url])],
+        scanner=_CountingScanner(),
+        trusted_base=Origin("https", _HOST),
+        scoped=scoped,
+        workers=1,
+        on_stat=stats.append,
+    )
+
+    admitted = [
+        stat for stat in stats
+        if stat.kind == "candidate" and stat.candidate_status == "queued"
+    ]
+    assert {(stat.url, stat.param) for stat in admitted} == {
+        (url, "next"),
+        (url, "returnTo"),
+    }
+    assert all(stat.source == "fixture" for stat in admitted)
+    assert all(stat.priority for stat in admitted)
+    assert all(not stat.synthetic for stat in admitted)
+
+    for stat in admitted:
+        queue_index = stats.index(stat)
+        scan = next(
+            event for event in stats[queue_index + 1:]
+            if event.kind == "scan" and event.url == url and event.param == stat.param
+        )
+        assert scan.scan_status in {"scanning", "completed"}
+
+
+async def test_candidate_limit_is_visible_but_not_counted_as_admitted() -> None:
+    from redirectible.engine.pipeline import Stat
+
+    url = f"https://{_HOST}/go?next=/account&returnTo=/home"
+    scoped = _scoped_lab()
+    stats: list[Stat] = []
+    await run_hunt_stream(
+        scope=Scope.resolve(_HOST),
+        sources=[_FixedSource("fixture", [url])],
+        scanner=_CountingScanner(),
+        trusted_base=Origin("https", _HOST),
+        scoped=scoped,
+        workers=1,
+        max_candidates=1,
+        on_stat=stats.append,
+    )
+
+    candidate_events = [stat for stat in stats if stat.kind == "candidate"]
+    assert sum(stat.candidate_status == "queued" for stat in candidate_events) == 1
+    assert sum(stat.candidate_status == "limit_reached" for stat in candidate_events) == 1
+    assert next(stat for stat in candidate_events if stat.candidate_status == "limit_reached").reason == (
+        "max_candidates_reached"
+    )
+
+
 async def test_url_from_two_sources_is_scanned_once() -> None:
     url = f"https://{_HOST}/go?next=https://{_HOST}/x"
     scoped = _scoped_lab()
