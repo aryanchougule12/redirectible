@@ -75,8 +75,8 @@ class CrawlSource:
 
     The URL cap is reserved when an URL is enqueued, not when a later BFS level
     is admitted. This bounds the frontier as well as the number of pages visited.
-    Resource URLs are extracted for analysis but do not consume the page-crawl
-    budget. Each origin gets its own cached robots policy.
+    Static resource references are classified separately and are not followed as
+    HTML pages. Each origin gets its own cached robots policy.
     """
 
     fetcher: Fetcher
@@ -166,7 +166,8 @@ class CrawlSource:
         except ProbeError:
             return []
 
-        location = response.headers.get("location")
+        response_headers = {key.lower(): value for key, value in response.headers.items()}
+        location = response_headers.get("location")
         if 300 <= response.status_code < 400:
             return [location] if location else []
         if not 200 <= response.status_code < 300 or response.status_code == 204:
@@ -176,7 +177,7 @@ class CrawlSource:
         if len(body.encode("utf-8", "replace")) > self.max_response_bytes:
             return []
 
-        content_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+        content_type = response_headers.get("content-type", "").split(";", 1)[0].strip().lower()
         if content_type in {"application/json", "text/json"} or content_type.endswith("+json"):
             raw_links = extract_json_links(body, max_links=self.max_links_per_page)
         elif content_type in {"text/html", "application/xhtml+xml"}:
