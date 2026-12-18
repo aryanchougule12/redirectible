@@ -1,23 +1,13 @@
-"""Impact classification: what a confirmed redirect actually enables.
+"""Impact classification based on evidence observed during an open-redirect scan.
 
-A bare off-site redirect and an OAuth ``redirect_uri`` bypass are the same bug
-class (CWE-601) but worlds apart in consequence. This module turns a
-:class:`~redirectible.engine.finding.Finding` into a concrete impact statement
--- and, crucially, marks each one ``proven`` only when the scan *independently
-established* it, never when it is inferred from the flow's shape alone.
+An auth-return parameter can make an open redirect more consequential, but its
+name alone does not prove token theft. This module marks a credential-like
+parameter as observed only when a matching L4 canary record contains a
+non-empty value. That proves delivery of the value to the canary; it does not
+prove the value is genuine, unexpired, or redeemable.
 
-The strongest, fully provable impact is credential exfiltration. The canary
-sink records the full query string of every hit, so when that log shows a
-secret-bearing parameter -- an OAuth ``code``, an ``access_token``/``id_token``,
-a SAML assertion, a session ticket -- arriving at the attacker host, the token
-theft is *observed*, not asserted: a real server appended the credential to the
-attacker-controlled redirect target and the browser delivered it out of band.
-
-When the redirect only lands off-site at a parameter that *looks* like an auth
-return (``redirect_uri``, ``state``, ``RelayState``...) but no credential was
-seen in the canary log, the token-theft risk is reported ``proven=False``: the
-flow shape warrants raising it, the scan did not prove it, and the PoC says so
-("manual verification required"). This is the honest line between the two.
+When no credential-like value is observed, auth/SSO-related parameters may still
+be classified as potential token-exposure risks, with ``proven=False``.
 """
 
 from __future__ import annotations
@@ -187,7 +177,7 @@ def classify_impact(finding: Finding) -> Impact:
             cwe=CWE_OPEN_REDIRECT,
             leaked_params=leaked,
             oauth_flow=oauth_flow,
-            headline="Credential exfiltration (proven)",
+            headline="Credential-like parameter delivered (observed)",
             detail=proof,
         )
 
