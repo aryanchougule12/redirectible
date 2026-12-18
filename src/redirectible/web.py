@@ -815,12 +815,24 @@ _INDEX_HTML = r"""<!DOCTYPE html>
   </div>
   <div id="view-candidates" class="workspace-view">
     <div class="candidate-summary">
-      <div class="candidate-metric"><strong id="candidate-total">0</strong><span>Admitted</span></div>
-      <div class="candidate-metric"><strong id="candidate-queued">0</strong><span>Queued</span></div>
-      <div class="candidate-metric"><strong id="candidate-scanning">0</strong><span>Scanning</span></div>
-      <div class="candidate-metric"><strong id="candidate-completed">0</strong><span>Completed</span></div>
-      <div class="candidate-metric"><strong id="candidate-confirmed">0</strong><span>Confirmed</span></div>
-      <div class="candidate-metric"><strong id="candidate-limited">0</strong><span>Limit reached</span></div>
+      <div class="candidate-metric">
+        <strong id="candidate-total">0</strong><span>Admitted</span>
+      </div>
+      <div class="candidate-metric">
+        <strong id="candidate-queued">0</strong><span>Queued</span>
+      </div>
+      <div class="candidate-metric">
+        <strong id="candidate-scanning">0</strong><span>Scanning</span>
+      </div>
+      <div class="candidate-metric">
+        <strong id="candidate-completed">0</strong><span>Completed</span>
+      </div>
+      <div class="candidate-metric">
+        <strong id="candidate-confirmed">0</strong><span>Confirmed</span>
+      </div>
+      <div class="candidate-metric">
+        <strong id="candidate-limited">0</strong><span>Limit reached</span>
+      </div>
     </div>
     <div class="inventory-toolbar">
       <input type="text" id="candidate-search" placeholder="Filter URL, parameter, source or reason…" />
@@ -841,8 +853,13 @@ _INDEX_HTML = r"""<!DOCTYPE html>
         <th>Candidate</th><th>Scan</th><th>Finding</th>
       </tr></thead><tbody id="candidate-rows"></tbody></table>
     </div>
-    <div id="candidate-detail">Select a candidate to inspect its graph node and any matching finding evidence.</div>
-    <div class="muted">Each row is one URL + parameter pair. Only candidates admitted to the scan queue are counted as admitted; reference-only matches and out-of-scope URLs are excluded.</div>
+    <div id="candidate-detail">
+      Select a candidate to inspect its graph node and any matching finding evidence.
+    </div>
+    <div class="muted">
+      Each row is one URL + parameter pair. Only candidates admitted to the scan queue are
+      counted as admitted; reference-only matches and out-of-scope URLs are excluded.
+    </div>
   </div>
 </section>
 <script>
@@ -1215,28 +1232,38 @@ function renderCandidates() {
   const all = Array.from(candidateRows.values());
   const admitted = all.filter(row => row.candidateStatus !== "limit_reached");
   $("candidate-total").textContent = String(admitted.length);
-  $("candidate-queued").textContent = String(admitted.filter(row => row.scanStatus === "not_started").length);
-  $("candidate-scanning").textContent = String(all.filter(row => row.scanStatus === "scanning").length);
-  $("candidate-completed").textContent = String(all.filter(row => row.scanStatus === "completed").length);
-  $("candidate-confirmed").textContent = String(all.filter(row => row.findingStatus === "confirmed").length);
-  $("candidate-limited").textContent = String(all.filter(row => row.candidateStatus === "limit_reached").length);
+  const queued = admitted.filter(row => row.scanStatus === "not_started").length;
+  const scanning = all.filter(row => row.scanStatus === "scanning").length;
+  const completed = all.filter(row => row.scanStatus === "completed").length;
+  const confirmed = all.filter(row => row.findingStatus === "confirmed").length;
+  const limited = all.filter(row => row.candidateStatus === "limit_reached").length;
+  $("candidate-queued").textContent = String(queued);
+  $("candidate-scanning").textContent = String(scanning);
+  $("candidate-completed").textContent = String(completed);
+  $("candidate-confirmed").textContent = String(confirmed);
+  $("candidate-limited").textContent = String(limited);
 
   const query = $("candidate-search").value.trim().toLowerCase();
   const filter = $("candidate-status-filter").value;
   const matched = all.filter(row => {
-    const text = [row.url, row.param, row.source, row.priority, row.candidateStatus,
-      row.scanStatus, row.findingStatus, row.reason].join(" ").toLowerCase();
+    const fields = [
+      row.url, row.param, row.source, row.priority,
+      row.candidateStatus, row.scanStatus, row.findingStatus, row.reason
+    ];
+    const text = fields.join(" ").toLowerCase();
     const statusMatch = filter === "all" ||
       (filter === "confirmed" ? row.findingStatus === "confirmed" :
        filter === "scanning" ? row.scanStatus === "scanning" :
        filter === "completed" ? row.scanStatus === "completed" :
        filter === "unreachable" ? row.scanStatus === "unreachable" :
-       filter === "queued" ? row.scanStatus === "not_started" && row.candidateStatus !== "limit_reached" :
+       filter === "queued" ?
+         row.scanStatus === "not_started" && row.candidateStatus !== "limit_reached" :
        row.candidateStatus === filter);
     return statusMatch && (!query || text.includes(query));
   }).sort((a, b) => b.lastUpdated - a.lastUpdated);
-  $("candidate-count").textContent = matched.length + " candidates" +
-    (matched.length > CANDIDATE_DISPLAY_CAP ? " · showing latest " + CANDIDATE_DISPLAY_CAP : "");
+  const capNote = matched.length > CANDIDATE_DISPLAY_CAP ?
+    " · showing latest " + CANDIDATE_DISPLAY_CAP : "";
+  $("candidate-count").textContent = matched.length + " candidates" + capNote;
   const body = $("candidate-rows");
   body.innerHTML = "";
   for (const row of matched.slice(0, CANDIDATE_DISPLAY_CAP)) {
@@ -1262,7 +1289,9 @@ function selectCandidate(row) {
     activateWorkspaceTab("graph");
     selectGraphNode(node, true);
   }
-  const matching = findings.filter(item => item && item.target === row.url && item.param === row.param);
+  const matching = findings.filter(item =>
+    item && item.target === row.url && item.param === row.param
+  );
   const latest = matching[matching.length - 1];
   const lines = [
     "URL: " + row.url,
