@@ -736,11 +736,19 @@ def hunt(
     ] = 20000,
     max_page_bytes: Annotated[
         int,
-        typer.Option("--max-page-bytes", min=1, help="Maximum response body size parsed by the crawler."),
+        typer.Option(
+            "--max-page-bytes",
+            min=1,
+            help="Maximum response body size parsed by the crawler.",
+        ),
     ] = 2_000_000,
     max_links_per_page: Annotated[
         int,
-        typer.Option("--max-links-per-page", min=1, help="Maximum navigation links extracted per page."),
+        typer.Option(
+            "--max-links-per-page",
+            min=1,
+            help="Maximum navigation links extracted per page.",
+        ),
     ] = 1000,
     render: Annotated[
         bool,
