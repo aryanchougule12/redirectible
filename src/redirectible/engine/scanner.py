@@ -11,6 +11,7 @@ Nothing that the baseline suppresses or the negative control flags is reported.
 from __future__ import annotations
 
 import asyncio
+import base64
 from dataclasses import dataclass
 
 from ..canary.sink import mint_nonce
@@ -325,6 +326,15 @@ class Scanner:
         severity: Severity = classify_severity(
             param, dangerous=xss, scheme=final.scheme if final else None
         )
+        request = injection.place(entry, param, best_c.payload)
+        raw_headers = {**(headers or {}), **request.headers}
+        # Evidence bundles should not persist authentication material.
+        request_headers = {
+            key: ("[REDACTED]" if key.lower() in {
+                "authorization", "proxy-authorization", "cookie", "set-cookie"
+            } else value)
+            for key, value in raw_headers.items()
+        }
         finding = Finding(
             target=entry,
             param=param,
@@ -345,6 +355,12 @@ class Scanner:
             reproduced=reproduced,
             stop_reason=best_v.notes,
             injection=injection.label,
+            request_method=request.method.upper(),
+            request_headers=request_headers,
+            request_body_b64=(
+                base64.b64encode(request.body).decode("ascii")
+                if request.body is not None else None
+            ),
         )
         return [finding.model_copy(update={"impact": classify_impact(finding)})]
 
