@@ -644,9 +644,18 @@ async def _run_hunt(
                 crawl_sources.append(crawl)
                 sources.append(crawl)
             elif key == "sitemap":
-                sources.append(SitemapSource(scoped, max_urls=max_urls, start_url=start))
+                sources.append(
+                    SitemapSource(
+                        scoped,
+                        max_urls=max_urls,
+                        start_url=start,
+                        concurrency=concurrency,
+                    )
+                )
             elif key == "js":
-                sources.append(JsMineSource(scoped, start_url=start))
+                sources.append(
+                    JsMineSource(scoped, start_url=start, concurrency=concurrency)
+                )
         if stdin:
             sources.append(StdinSource())
         if targets_file is not None:
