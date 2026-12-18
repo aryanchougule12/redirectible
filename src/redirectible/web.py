@@ -700,12 +700,14 @@ _INDEX_HTML = """<!DOCTYPE html>
       <span id="graph-count" aria-live="polite">0 nodes · 0 links</span>
     </div>
     <div id="graph-stage">
-      <canvas id="crawl-graph"\n        aria-label="Interactive crawl graph. Drag to pan, scroll to zoom, click a node to inspect it."></canvas>
+      <canvas id="crawl-graph"
+        aria-label="Interactive crawl graph. Drag to pan, scroll to zoom, click a node to inspect it."></canvas>
       <div id="graph-map-wrap">
         <div id="graph-map-label">OVERVIEW · click to navigate</div>
         <canvas id="graph-map"></canvas>
       </div>
-      <div id="graph-help">Scroll: zoom · Drag: pan · Click: inspect · Double-click: focus branch</div>
+      <div id="graph-help">Scroll: zoom · Drag: pan · Click: inspect ·
+        Double-click: focus branch</div>
     </div>
     <div class="graph-legend">
       <span><i class="legend-dot" style="background:#50a8d8"></i>Queued / discovered</span>
@@ -718,11 +720,14 @@ _INDEX_HTML = """<!DOCTYPE html>
     <div id="graph-meta">
       <div class="graph-card">
         <h3>Selected URL</h3>
-        <div id="graph-details">Select a node to inspect its parent, depth, crawl decision,\n          response and scan status.</div>
+        <div id="graph-details">Select a node to inspect its parent, depth, crawl
+          decision, response and scan status.</div>
       </div>
       <div class="graph-card">
         <h3>Graph model</h3>
-        <div id="graph-model" class="muted">Depth is link-hop distance from the seed. Shared URLs are represented\n          by one node with multiple parent edges. References are recorded before crawl authorization.</div>
+        <div id="graph-model" class="muted">Depth is link-hop distance from the seed.
+          Shared URLs are represented by one node with multiple parent edges.
+          References are recorded before crawl authorization.</div>
       </div>
     </div>
   </div>
@@ -737,7 +742,8 @@ _INDEX_HTML = """<!DOCTYPE html>
         <th>Scope</th><th>Crawl decision</th><th>Reason</th>
       </tr></thead><tbody id="reference-rows"></tbody></table>
     </div>
-    <div class="muted">A reference is an observed link, not proof that the destination was fetched or authorized.\n      Repeated links from different parents remain separate edges.</div>
+    <div class="muted">A reference is an observed link, not proof that the destination
+      was fetched or authorized. Repeated links from different parents remain separate edges.</div>
   </div>
   <div id="view-crawl" class="workspace-view">
     <div class="inventory-toolbar">
@@ -1004,7 +1010,8 @@ function onReferenceFrame(fr) {
   const node = ensureGraphNode(fr.url, Number.isInteger(fr.depth) ? fr.depth : null, fr.parent_url);
   if (!node) return;
   if (fr.parent_url) {
-    const parentDepth = Number.isInteger(fr.depth) ? Math.max(0, fr.depth - 1) : null;\n    ensureGraphNode(fr.parent_url, parentDepth, "");
+    const parentDepth = Number.isInteger(fr.depth) ? Math.max(0, fr.depth - 1) : null;
+    ensureGraphNode(fr.parent_url, parentDepth, "");
     addGraphEdge(fr.parent_url, fr.url);
   }
   if (fr.scope_status) node.scopeStatus = fr.scope_status;
@@ -1062,11 +1069,13 @@ function onScanFrame(fr) {
 }
 function statusColor(node) {
   const status = node.crawlStatus || "";
-  if (status === "expanded" || status === "expanded_no_links" ||\n      status === "redirect_response") return "#36b878";
+  if (status === "expanded" || status === "expanded_no_links" ||
+      status === "redirect_response") return "#36b878";
   if (status === "robots_blocked" || status === "url_limit" || status === "depth_limit" ||
       status === "reference_limit" || status === "response_too_large" ||
       status === "unsupported_content_type") return "#e1ae52";
-  if (status === "fetch_failed" || status === "http_error" ||\n      status === "redirect_without_location") return "#e36c70";
+  if (status === "fetch_failed" || status === "http_error" ||
+      status === "redirect_without_location") return "#e36c70";
   if (status === "not_crawled" || node.scopeStatus === "out_of_scope") return "#8593a6";
   if (node.scanStatus === "scanning") return "#b88ae8";
   return "#50a8d8";
@@ -1198,7 +1207,8 @@ function drawCrawlGraph() {
       if (selected || hovered || node.candidateStatus === "qualified") {
         ctx.beginPath();
         ctx.arc(node.x, node.y, selected ? 11 : 8, 0, Math.PI * 2);
-        ctx.strokeStyle = selected ? "#f2d27d" :\n          (node.candidateStatus === "qualified" ? "#6fc7e8" : "#d4deeb");
+        ctx.strokeStyle = selected ? "#f2d27d" :
+          (node.candidateStatus === "qualified" ? "#6fc7e8" : "#d4deeb");
         ctx.lineWidth = 1.5;
         ctx.stroke();
       }
@@ -1267,7 +1277,10 @@ function fitCrawlGraph() {
   const bounds = graphWorldBounds(), stage = graphStageSize();
   const spanX = Math.max(240, bounds.maxX - bounds.minX);
   const spanY = Math.max(220, bounds.maxY - bounds.minY);
-  const fitScale = Math.min((stage.width - 70) / spanX, (stage.height - 70) / spanY);\n  const scale = Math.max(0.045, Math.min(0.8, fitScale));
+  const fitScale = Math.min(
+    (stage.width - 70) / spanX, (stage.height - 70) / spanY
+  );
+  const scale = Math.max(0.045, Math.min(0.8, fitScale));
   animateGraphCamera({
     x: (stage.width - spanX * scale) / 2 - bounds.minX * scale,
     y: (stage.height - spanY * scale) / 2 - bounds.minY * scale,
@@ -1324,7 +1337,8 @@ function graphNodeAt(screenX, screenY) {
 function updateSelectedDetails() {
   const node = graphSelected ? graphNodes.get(graphSelected) : null;
   if (!node) {
-    $("graph-details").textContent =\n      "Select a node to inspect its parent, depth, crawl decision, response and scan status.";
+    $("graph-details").textContent =
+      "Select a node to inspect its parent, depth, crawl decision, response and scan status.";
     return;
   }
   const children = graphEdges.filter(edge => edge.source === node.url).length;
@@ -1373,11 +1387,15 @@ function renderReferenceTable() {
       "<td>" + esc(row.url) + "</td><td>" + esc(row.parentUrl || "—") + "</td>" +
       "<td>" + esc(row.depth) + "</td><td>" + esc(row.referenceType) + "</td>" +
       "<td>" + esc(row.scopeStatus) + "</td>" +
-      "<td><span class=\"status-pill\">" +\n      esc(node ? node.crawlStatus : "referenced") + "</span></td>" +
+      "<td><span class=\"status-pill\">" +
+      esc(node ? node.crawlStatus : "referenced") + "</span></td>" +
       "<td>" + esc(node ? node.crawlReason : "") + "</td>";
     tr.onclick = () => {
       const n = graphNodes.get(row.url);
-      if (n) {\n        activateWorkspaceTab("graph");\n        selectGraphNode(n, true);\n      }
+      if (n) {
+        activateWorkspaceTab("graph");
+        selectGraphNode(n, true);
+      }
     };
     body.appendChild(tr);
   }
@@ -1488,8 +1506,10 @@ function initCrawlGraph() {
     if (!graphNodes.size) return;
     const rect = $("graph-map").getBoundingClientRect();
     const bounds = graphWorldBounds(), stage = graphStageSize();
-    const wx = bounds.minX +\n      ((event.clientX - rect.left) / rect.width) * (bounds.maxX - bounds.minX);
-    const wy = bounds.minY +\n      ((event.clientY - rect.top) / rect.height) * (bounds.maxY - bounds.minY);
+    const wx = bounds.minX +
+      ((event.clientX - rect.left) / rect.width) * (bounds.maxX - bounds.minX);
+    const wy = bounds.minY +
+      ((event.clientY - rect.top) / rect.height) * (bounds.maxY - bounds.minY);
     animateGraphCamera({
       x: stage.width / 2 - wx * graphCamera.scale,
       y: stage.height / 2 - wy * graphCamera.scale,
@@ -1500,7 +1520,9 @@ function initCrawlGraph() {
   $("graph-plus").onclick = () => zoomGraphAtCenter(1.35);
   $("graph-minus").onclick = () => zoomGraphAtCenter(1 / 1.35);
   $("graph-find").onclick = findGraphUrl;
-  $("graph-search").addEventListener("keydown", event => {\n    if (event.key === "Enter") findGraphUrl();\n  });
+  $("graph-search").addEventListener("keydown", event => {
+    if (event.key === "Enter") findGraphUrl();
+  });
   $("reference-search").addEventListener("input", renderReferenceTable);
   $("crawl-search").addEventListener("input", renderCrawlTable);
   document.querySelectorAll(".workspace-tab").forEach(button =>
@@ -1540,7 +1562,9 @@ function resetCrawlGraph() {
   $("reference-rows").innerHTML = ""; $("crawl-rows").innerHTML = "";
   $("reference-count").textContent = "0 references";
   $("crawl-count").textContent = "0 URLs";
-  $("graph-model").textContent =\n    "Depth is hop distance from the seed. Shared URLs are represented by one node " +\n    "with multiple parent edges. References are recorded before crawl authorization.";
+  $("graph-model").textContent =
+    "Depth is hop distance from the seed. Shared URLs are represented by one node " +
+    "with multiple parent edges. References are recorded before crawl authorization.";
   updateGraphCount(); updateSelectedDetails(); scheduleGraphDraw();
 }
 
