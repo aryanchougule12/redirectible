@@ -28,6 +28,7 @@ from redirectible.engine.controls import baseline_control, negative_control
 from redirectible.engine.finding import Finding, Severity
 from redirectible.engine.probe import AsgiFetcher, Fetcher, ProbeConfig, ProbeScheduler
 from redirectible.engine.scanner import Scanner
+from redirectible.engine.inject import ProbeRequest
 from redirectible.engine.verify import (
     BrowserCheck,
     BrowserResult,
@@ -120,8 +121,10 @@ def _simulated_browser_check(canary: Fetcher) -> BrowserCheck:
     exactly as a browser navigation would.
     """
 
-    async def check(url: str) -> BrowserResult:
-        chain = await resolve_chain(_lab_fetcher(), url)
+    async def check(request: ProbeRequest) -> BrowserResult:
+        chain = await resolve_chain(
+            _lab_fetcher(), request.url, headers=request.headers
+        )
         final = chain.final_origin
         if chain.stop_reason != StopReason.OFF_SITE or final is None:
             return BrowserResult(L3Outcome.FAILED, final_host=final.host if final else None)
@@ -224,7 +227,7 @@ async def test_l4_is_not_claimed_without_browser_originated_canary_hit() -> None
     nonce = mint_nonce()
     payload = nonce_payloads(CANARY_HOST, nonce, "trusted.com")[0]
 
-    async def claims_landing_but_does_not_fetch(_url: str) -> BrowserResult:
+    async def claims_landing_but_does_not_fetch(_request: ProbeRequest) -> BrowserResult:
         return BrowserResult(L3Outcome.PASSED, final_host=CANARY_HOST)
 
     v = await verify(
@@ -253,10 +256,10 @@ async def test_browser_divergence_flags_a_mismatch_with_the_chain() -> None:
     nonce = mint_nonce()
     payload = nonce_payloads(CANARY_HOST, nonce, "trusted.com")[0]  # chain -> canary
 
-    async def lands_elsewhere(_url: str) -> BrowserResult:
+    async def lands_elsewhere(_request: ProbeRequest) -> BrowserResult:
         return BrowserResult(L3Outcome.PASSED, final_host="decoy.example")
 
-    async def lands_on_canary(_url: str) -> BrowserResult:
+    async def lands_on_canary(_request: ProbeRequest) -> BrowserResult:
         return BrowserResult(L3Outcome.PASSED, final_host=CANARY_HOST)
 
     diverged = await verify(
