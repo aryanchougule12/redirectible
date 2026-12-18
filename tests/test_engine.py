@@ -19,16 +19,16 @@ from typing import Any
 import pytest
 
 from redirectible.canary.sink import create_sink_app, mint_nonce
-from redirectible.differential.origin import Origin
 from redirectible.differential.browser import resolve_navigation
-from redirectible.engine.chain import StopReason, resolve_chain
+from redirectible.differential.origin import Origin
 from redirectible.engine.browser_verify import browser_check, playwright_available
 from redirectible.engine.canary_payload import nonce_payloads
+from redirectible.engine.chain import StopReason, resolve_chain
 from redirectible.engine.controls import baseline_control, negative_control
 from redirectible.engine.finding import Finding, Severity
+from redirectible.engine.inject import ProbeRequest
 from redirectible.engine.probe import AsgiFetcher, Fetcher, ProbeConfig, ProbeScheduler
 from redirectible.engine.scanner import Scanner
-from redirectible.engine.inject import ProbeRequest
 from redirectible.engine.verify import (
     BrowserCheck,
     BrowserResult,
@@ -234,7 +234,7 @@ async def test_browser_verification_receives_post_body_and_headers() -> None:
 
     async def capture_request(request: ProbeRequest) -> BrowserResult:
         captured.append(request)
-        return BrowserResult(L3Outcome.PASSED, final_host=CANARY_HOST)
+        return BrowserResult(L3Outcome.SKIPPED, detail="capture-only test callback")
 
     request_headers = {"x-test-session": "session-marker"}
     await verify(
