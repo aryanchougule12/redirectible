@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 
 _REDIRECT_STATUSES = frozenset({301, 302, 303, 307, 308})
@@ -58,6 +58,8 @@ class ProbeResponse:
     status_code: int
     headers: Mapping[str, str]
     text: str = ""
+    #: Actual request headers after the transport applied its cookie jar/defaults.
+    request_headers: Mapping[str, str] = field(default_factory=dict)
 
 
 def _target_after_url(value: str) -> str | None:

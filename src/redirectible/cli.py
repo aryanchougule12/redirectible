@@ -151,12 +151,20 @@ async def build_passive_client(stack: AsyncExitStack) -> httpx.AsyncClient:
 # --- shared helpers ---------------------------------------------------------
 
 
-def _load_scope(url: str, scope_file: Path | None, *, exact_host: bool = False) -> Scope:
+def _load_scope(
+    url: str,
+    scope_file: Path | None,
+    *,
+    exact_host: bool = False,
+    include_subdomains: bool = False,
+) -> Scope:
     from .engine.scope import Scope
 
     if scope_file is not None:
         return Scope.from_file(scope_file)
-    return Scope.resolve(url, exact_host=exact_host)
+    return Scope.resolve(
+        url, exact_host=exact_host, include_subdomains=include_subdomains
+    )
 
 
 def _scoped(
@@ -316,6 +324,7 @@ async def _run_scan(
     trusted_base_url: str | None,
     out: Path,
     exact_host: bool = False,
+    include_subdomains: bool = False,
     fuzz: FuzzConfig | None = None,
 ) -> tuple[list[Finding], ScopedFetcher]:
     from urllib.parse import urlsplit
@@ -326,7 +335,11 @@ async def _run_scan(
     from .engine.scope import ScopeViolation
     from .report import render_summary, write_report
 
-    scope = _load_scope(url, scope_file, exact_host=exact_host)
+    scope = _load_scope(
+        url, scope_file,
+        exact_host=exact_host,
+        include_subdomains=include_subdomains,
+    )
     typer.echo(f"Scope: {scope.describe()}")
     if not scope.allows(url):
         typer.echo(
@@ -406,6 +419,13 @@ def scan(
         bool,
         typer.Option("--exact-host", help="Lock to exactly this host; do not include subdomains."),
     ] = False,
+    include_subdomains: Annotated[
+        bool,
+        typer.Option(
+            "--include-subdomains",
+            help="Explicitly include the target host's subdomains.",
+        ),
+    ] = False,
     rate: Annotated[
         float, typer.Option("--rate", help="Max requests/second per host.")
     ] = _DEFAULT_RATE,
@@ -464,6 +484,7 @@ def scan(
             trusted_base_url=trusted_base,
             out=out,
             exact_host=exact_host,
+            include_subdomains=include_subdomains,
             fuzz=_build_fuzz(fuzz, fuzz_params, fuzz_max, fuzz_endpoints),
         )
     )
@@ -512,11 +533,13 @@ async def _run_hunt(
     target: str,
     *,
     exact_host: bool,
+    include_subdomains: bool,
     passive_only: bool,
     sources_csv: str | None,
     max_depth: int | None,
     max_urls: int,
     render: bool,
+    browser: bool,
     rate: float,
     concurrency: int,
     canary: str,
@@ -551,7 +574,9 @@ async def _run_hunt(
     if scope_file is not None:
         scope = Scope.from_file(scope_file)
     else:
-        scope = Scope.resolve(target, exact_host=exact_host)
+        scope = Scope.resolve(
+            target, exact_host=exact_host, include_subdomains=include_subdomains
+        )
 
     host = target_host(target)
     if not host or not scope.allows_host(host):
@@ -582,11 +607,17 @@ async def _run_hunt(
             else _scoped(raw, scope, rate=rate, concurrency=concurrency)
         )
         canary_fetcher, canary_host, canary_base = await build_canary(canary, stack)
+        browser_check_fn = None
+        if browser:
+            from .engine.browser_verify import browser_check
+
+            browser_check_fn = browser_check
         scanner = Scanner(
             lab_fetcher=scoped,
             canary_host=canary_host,
             canary_fetcher=canary_fetcher,
             canary_base=canary_base,
+            browser_check=browser_check_fn,
         )
 
         sources: list[UrlSource] = []
@@ -682,7 +713,7 @@ def hunt(
         bool,
         typer.Option(
             "--include-subdomains",
-            help="Deprecated no-op: subdomains are in scope by default (--exact-host opts out).",
+            help="Explicitly include the target host's subdomains (default: exact host only).",
         ),
     ] = False,
     passive_only: Annotated[
@@ -702,6 +733,10 @@ def hunt(
     render: Annotated[
         bool,
         typer.Option("--render", help="Headless-render pages to find JS-injected links."),
+    ] = False,
+    browser: Annotated[
+        bool,
+        typer.Option("--browser/--no-browser", help="Verify redirect navigation in Chromium."),
     ] = False,
     rate: Annotated[
         float, typer.Option("--rate", help="Max requests/second per host.")
@@ -777,11 +812,13 @@ def hunt(
         _run_hunt(
             target,
             exact_host=exact_host,
+            include_subdomains=include_subdomains,
             passive_only=passive_only,
             sources_csv=sources,
             max_depth=max_depth,
             max_urls=max_urls,
             render=render,
+            browser=browser,
             rate=rate,
             concurrency=concurrency,
             canary=canary,

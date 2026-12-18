@@ -53,6 +53,18 @@ def lab_target(monkeypatch: pytest.MonkeyPatch) -> Iterator[_CountingTarget]:
     yield counter
 
 
+def test_cli_scope_is_exact_by_default_and_subdomains_are_opt_in() -> None:
+    exact = cli._load_scope("https://example.com", None)
+    assert exact.allows("https://example.com/")
+    assert not exact.allows("https://api.example.com/")
+
+    expanded = cli._load_scope(
+        "https://example.com", None, include_subdomains=True
+    )
+    assert expanded.allows("https://example.com/")
+    assert expanded.allows("https://api.example.com/")
+
+
 def test_version(runner: CliRunner) -> None:
     from importlib.metadata import version as _v
 

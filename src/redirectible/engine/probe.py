@@ -124,6 +124,9 @@ class AsgiFetcher:
             status_code=status,
             headers=decoded,
             text=response_body.decode("utf-8", "replace"),
+            request_headers={
+                key.lower(): value for key, value in (headers or {}).items()
+            },
         )
 
 
@@ -155,6 +158,9 @@ class HttpxFetcher:
             status_code=response.status_code,
             headers={k.lower(): v for k, v in response.headers.items()},
             text=response.text,
+            request_headers={
+                key.lower(): value for key, value in response.request.headers.items()
+            },
         )
 
 

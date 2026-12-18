@@ -4,7 +4,7 @@ A finding is only emitted when a probe reached at least L1 (a surface resolves
 to the canary) or produced a dangerous-scheme reflection. L2+ findings are
 "confirmed"; L0/L1 are surfaced at lower confidence. Severity reflects impact,
 not just confidence: a bare off-site redirect is Medium, an auth/SSO parameter
-raises it to High (open redirects there enable token theft), and a confirmed
+raises it to High because it can create credential-exposure risk, and a confirmed
 dangerous-scheme reflection is High/Critical (client-side code execution).
 """
 
@@ -54,9 +54,14 @@ class Finding(BaseModel):
     #: How the payload was injected (``query`` by default; ``path``,
     #: ``body_form``, ``body_json``, ``query:hpp``, ``header:x-forwarded-host``…).
     injection: str = "query"
+    #: Exact initial probe request, with sensitive header values redacted.
+    request_method: str = "GET"
+    request_headers: dict[str, str] = Field(default_factory=dict)
+    #: Base64-encoded initial request body; optional for GET probes.
+    request_body_b64: str | None = None
     #: True when this finding's parameter was *injected* by active-fuzz mode
     #: (not observed in the target's own URLs). The finding is still real -- it
-    #: cleared the same ladder + canary -- but reports must label it as
+    #: cleared the verification ladder -- but reports must label it as
     #: scanner-introduced, not seen in the wild. Optional so older findings.json
     #: still validate.
     synthetic: bool = False
@@ -95,7 +100,7 @@ def classify_severity(param: str | None, *, dangerous: bool, scheme: str | None)
 
     Dangerous-scheme success is client-side code exec: ``javascript:`` is
     Critical, other dangerous schemes (``data:``, ``vbscript:``) High. Otherwise
-    an auth/SSO parameter is High (token theft), a plain redirect Medium.
+    an auth/SSO parameter is High (potential credential exposure), a plain redirect Medium.
     """
     if dangerous:
         return Severity.CRITICAL if scheme == "javascript" else Severity.HIGH

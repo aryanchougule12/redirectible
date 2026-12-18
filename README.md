@@ -4,11 +4,12 @@
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-**A parser-differential open-redirect scanner that proves every finding out-of-band.**
+**A parser-differential open-redirect scanner with chain, browser, and independent canary verification.**
 
-`redirectible` finds open redirects by modelling *why* they exist, then confirms
-each one with an independent out-of-band signal — so what it reports has zero
-false positives by construction, not by luck.
+`redirectible` finds open redirects by modelling *why* they exist, then
+corroborates candidates with redirect-chain analysis, optional real-browser
+navigation, and independently observed canary hits when a reachable canary is
+configured. False-positive rates are measured against a labelled test corpus.
 
 > ⚠️ **Authorized use only.** This is an active scanner that sends live
 > requests. Use it only against systems you own or are explicitly authorized to
@@ -41,18 +42,18 @@ by definition, the ones most likely to bypass a real check.
    `substring`, `netloc.endswith`, denylist checks, regex sub-domain matches,
    decode-once, …) evaluated against a browser-truth resolver. Disagreement is
    the signal; payloads are generated compositionally and ranked by it.
-2. **Verification ladder (L0–L4)** — every candidate is climbed from "the
-   parameter reaches a sink" up to "an independent canary logged this exact
-   probe". Confidence is earned, not assumed.
+2. **Verification ladder (L0–L4)** — candidates move from sink detection to
+   static redirect-chain resolution, optional real-browser navigation, and
+   independent canary observation when a reachable canary is configured.
 3. **Ground-truth lab** — a self-authored vulnerable app (25 bypassable
    endpoints across distinct validator idioms, sink mechanisms, injection
    surfaces, payload families, an OAuth authorize flow and a browser-engine
    differential) and 17 hardened / control endpoints, used to measure recall
    and guarantee zero false positives in CI.
-4. **Impact classification** — each finding is mapped to its real consequence
-   (phishing, OAuth code/token theft, credential exfiltration, client-side code
-   execution), and marked *proven* only when the scan established it — e.g. the
-   canary independently logging an OAuth `code` arriving at the attacker host.
+4. **Impact classification** — findings distinguish observed redirect behavior,
+   potential auth-flow exposure, and non-empty credential-like values delivered
+   to the canary. Delivery is not treated as proof that a token is valid or
+   redeemable.
 5. **Evidence bundles** — each confirmed finding becomes a submittable directory:
    a written PoC, the raw request/response, the full redirect chain, the
    out-of-band canary proof, and a repro script.
@@ -65,8 +66,8 @@ in-scope BBP/VDP target, a lab, your own app). Three controls enforce that:
 
 - **Scope lock.** Every outbound request passes a scope gate. With `--scope FILE`
   you list allowed hosts (`example.com` matches exactly; `*.example.com` matches
-  the apex and subdomains). With no file, scope is **derived from the target and
-  locked to that one host**. An off-scope host is **refused before the request is
+  the apex and subdomains). With no file, scope is **exact-host by default**; `--include-subdomains` explicitly opts
+  into the target's subdomain tree. An off-scope host is **refused before the request is
   sent** and recorded — the scanner cannot wander.
 - **Rate limiting.** `--rate` caps requests per second per host; `--concurrency`
   bounds in-flight requests. Be a polite guest.
@@ -79,9 +80,10 @@ $ redirectible scan https://not-in-scope.example/ --scope scope.txt --authorized
 Refused: target host 'not-in-scope.example' is out of scope (good.com). No request sent.
 ```
 
-Every host in this README (`trusted.com`, `evil.example`, `127.0.0.1`,
-`localhost`) is a **lab-only placeholder** — the bundled lab and canary run
-locally and no real site is ever contacted. See [`SECURITY.md`](SECURITY.md).
+Every host in the bundled examples (`trusted.com`, `evil.example`,
+`127.0.0.1`, `localhost`) is a **lab-only placeholder**. The local lab and
+in-process canary are used for offline tests; live L4 verification requires a
+separately reachable canary service. See [`SECURITY.md`](SECURITY.md).
 
 ## Architecture
 
@@ -107,21 +109,21 @@ _Results on a self-authored 42-endpoint ground-truth lab (25 vulnerable, 17 safe
 | False positives (confirmed on safe) | **0** |
 | Findings on any safe endpoint | **0** |
 | Precision | **100%** |
-| Confidence tiers | L4: 20 · L2: 3 · L1: 1 · L0: 1 |
+| Confidence tiers | L4: 0 · L3: 0 · L2: 23 · L1: 1 · L0: 1 |
 | Requests sent to target | 2887 |
 
 | Validator idiom | Vuln endpoints | Confirmed | Best tier |
 | --- | --- | --- | --- |
-| `(none)` | 4 | 4 | L4_OOB_PROVEN |
-| `decode_once_startswith` | 1 | 1 | L4_OOB_PROVEN |
-| `denylist_double_slash` | 1 | 1 | L4_OOB_PROVEN |
-| `denylist_scheme_and_slashes` | 1 | 1 | L4_OOB_PROVEN |
-| `denylist_scheme_separator` | 2 | 1 | L4_OOB_PROVEN |
-| `numeric_or_trusted_host` | 1 | 1 | L4_OOB_PROVEN |
-| `oauth_redirect_uri_prefix` | 1 | 1 | L4_OOB_PROVEN |
-| `regex_subdomain` | 1 | 1 | L4_OOB_PROVEN |
-| `startswith_scheme_host` | 10 | 9 | L4_OOB_PROVEN |
-| `substring_contains_host` | 1 | 1 | L4_OOB_PROVEN |
+| `(none)` | 4 | 4 | L2_CHAIN |
+| `decode_once_startswith` | 1 | 1 | L2_CHAIN |
+| `denylist_double_slash` | 1 | 1 | L2_CHAIN |
+| `denylist_scheme_and_slashes` | 1 | 1 | L2_CHAIN |
+| `denylist_scheme_separator` | 2 | 1 | L2_CHAIN |
+| `numeric_or_trusted_host` | 1 | 1 | L2_CHAIN |
+| `oauth_redirect_uri_prefix` | 1 | 1 | L2_CHAIN |
+| `regex_subdomain` | 1 | 1 | L2_CHAIN |
+| `startswith_scheme_host` | 10 | 9 | L2_CHAIN |
+| `substring_contains_host` | 1 | 1 | L2_CHAIN |
 | `urlparse_hostname_endswith` | 1 | 1 | L2_CHAIN |
 | `urlparse_netloc_endswith` | 1 | 1 | L2_CHAIN |
 <!-- BENCHMARK:END -->
@@ -166,11 +168,13 @@ Confidence is a tier, not a guess. A finding is only "confirmed" at **L2+**.
 | L3 | `BROWSER` | A real headless browser navigated to the attacker origin. |
 | L4 | `OOB_PROVEN` | **An independent canary logged this probe's one-time nonce.** |
 
-**L4 is why the false-positive rate is structurally zero.** Each L4-capable
-payload carries a unique nonce. The only way that nonce appears in the canary
-sink's log is if the redirect genuinely sent a request there — it cannot be
-faked by a reflected string or a misread header. If the canary saw the nonce,
-the redirect is real.
+**L4 is independent evidence for one specific probe.** Each L4-capable
+payload carries a unique nonce. Redirectible does not send that nonce to the
+canary itself: a real browser must follow the target's redirect, and the canary
+must record the exact nonce path. The scanner then performs only a read-only
+lookup. This does not make the overall scanner's false-positive rate
+"structurally zero"; that rate still has to be measured on a representative,
+independently labelled corpus.
 
 ## Install
 
@@ -182,18 +186,22 @@ pip install -e ".[dev]"      # dev extras include the lab/canary servers
 pipx install redirectible
 ```
 
-Python 3.11+. The L3 browser check is optional (`pip install -e ".[browser]"`
-plus `playwright install chromium`); without Chromium it degrades to a clean
-skip and findings still reach L4 via the canary.
+Python 3.11+. Browser verification is optional (`pip install -e ".[browser]"`
+plus `playwright install chromium`). Without Chromium, findings can reach L2
+through static redirect-chain resolution, but L3/L4 are not claimed. L4 requires
+Chromium to follow the redirect and a separately reachable canary service to
+record the exact nonce. The in-process `--canary local` sink is intended for
+offline harness tests; it is not reachable by a real Chromium process. Use a
+reachable `--canary https://...` service for live L4 proof.
 
 ## Quickstart (against the bundled lab)
 
 ```bash
-# 1. serve the ground-truth lab and the out-of-band canary
+# 1. serve the ground-truth lab
 redirectible lab serve --port 8080 &
-redirectible canary serve --port 8099 &
 
-# 2. scan an endpoint (the lab's validators trust trusted.com)
+# 2. scan an endpoint (the lab's validators trust trusted.com).
+# Without a browser and externally reachable canary, this example confirms at L2.
 redirectible scan http://127.0.0.1:8080/vuln/startswith \
     --param next --trusted-base https://trusted.com \
     --canary local --authorized --out ./report
@@ -220,7 +228,8 @@ cat report/findings/*/poc.md
 | `redirectible version` | Print the version. |
 
 Key `scan` options: `--param/-p` (repeatable; default = discovery),
-`--scope FILE`, `--rate` (req/s per host), `--concurrency`, `--canary local|URL`,
+`--scope FILE`, `--include-subdomains` (explicit scope opt-in), `--rate`
+(req/s per host), `--concurrency`, `--canary local|URL`,
 `--browser/--no-browser`, `--trusted-base ORIGIN`, `--include-unscored`,
 `--max-candidates`, `--authorized`, `--out`.
 
@@ -252,7 +261,8 @@ consolidated report.
 redirectible hunt example.com --sources crawl,sitemap,js --authorized
 ```
 
-Key `hunt` options: `--stdin`, `--targets-file FILE`, `--include-subdomains`, `--passive-only`,
+Key `hunt` options: `--stdin`, `--targets-file FILE`, `--include-subdomains`,
+`--browser/--no-browser`, `--passive-only`,
 `--sources`, `--max-depth`, `--max-urls`, `--render`, `--rate`, `--concurrency`,
 `--canary local|URL`, `--scope FILE`, `--max-candidates`, `--authorized`,
 `--out`, and (streaming) `--stream`, `--workers`, `--queue-size`.
@@ -349,8 +359,12 @@ redirectible hunt example.com --targets-file urls.txt --authorized
 - The benchmark corpus is **self-authored**. It measures reproducibility and
   the zero-FP property, not superiority over another tool; run `benchmark/compare/`
   to put it head-to-head yourself.
-- **L3 needs Chromium.** Without a browser binary, client-side JS-sink redirects
-  are detected but not confirmed (they can't be followed server-side).
+- **L3 needs Chromium.** It replays the initial probe method, body, and explicit
+  headers. Probe-supplied headers are removed on cross-origin redirects; probes
+  containing authentication/session headers are skipped rather than replayed
+  without their session. HTTPX cookie-jar credentials are detected and also
+  cause L3 to skip; the browser does not clone the HTTPX cookie jar. Without a
+  browser binary, client-side JS-sink redirects are detected but not confirmed.
 - The JS-sink surface uses a **heuristic regex** to spot `location =`-style
   sinks; a heavily obfuscated sink can slip past it.
 - The disagreement score is a **count of fooled validators**, not a

@@ -550,21 +550,29 @@ def test_url_frame_carries_url_and_source() -> None:
 
 async def test_config_payload_reports_effective_scope() -> None:
     app = create_web_app(runner=_lab_runner)
-    # Default: the host and its whole subtree are in scope.
-    subtree = await _post(app, "/api/config", {"target": _HOST, "authorized": True, "all": True})
-    body = subtree.json()
-    assert body["exact_host"] is False
-    assert f"*.{_HOST}" in body["scope"]
-    # --exact-host locks the dashboard to the single host.
-    exact = await _post(
-        app,
-        "/api/config",
-        {"target": _HOST, "authorized": True, "all": True, "exact_host": True},
-    )
+    # Default is exact-host scope.
+    exact = await _post(app, "/api/config", {"target": _HOST, "authorized": True, "all": True})
     exact_body = exact.json()
     assert exact_body["exact_host"] is True
+    assert exact_body["include_subdomains"] is False
     assert f"*.{_HOST}" not in exact_body["scope"]
     assert _HOST in exact_body["scope"]
+
+    # Subdomains are included only after explicit opt-in.
+    subtree = await _post(
+        app,
+        "/api/config",
+        {
+            "target": _HOST,
+            "authorized": True,
+            "all": True,
+            "include_subdomains": True,
+        },
+    )
+    body = subtree.json()
+    assert body["exact_host"] is False
+    assert body["include_subdomains"] is True
+    assert f"*.{_HOST}" in body["scope"]
 
 
 async def test_run_requires_authorization() -> None:

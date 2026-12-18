@@ -13,6 +13,7 @@ from pathlib import Path
 import httpx
 
 from redirectible.canary.sink import canary_url, create_sink_app, mint_nonce
+from redirectible.engine.canary_payload import nonce_payloads
 
 
 def _client(app: object) -> httpx.AsyncClient:
@@ -26,6 +27,21 @@ def test_mint_nonce_is_unique_and_hex() -> None:
     for nonce in nonces:
         assert len(nonce) == 32
         int(nonce, 16)  # raises if not hex
+
+
+def test_nonce_payloads_include_non_default_canary_port() -> None:
+    payloads = nonce_payloads(
+        "canary.example",
+        "0123456789abcdef0123456789abcdef",
+        "trusted.example",
+        canary_ip="192.0.2.1",
+        canary_port=8099,
+    )
+    assert len(payloads) == 10
+    assert "canary\u3002example:8099" in payloads[6]
+    assert "/\\canary.example:8099/" in payloads[7]
+    assert ":8099/" in payloads[8]
+    assert ":8099/" in payloads[9]
 
 
 def test_canary_url_embeds_the_nonce() -> None:

@@ -1,23 +1,13 @@
-"""Impact classification: what a confirmed redirect actually enables.
+"""Impact classification based on evidence observed during an open-redirect scan.
 
-A bare off-site redirect and an OAuth ``redirect_uri`` bypass are the same bug
-class (CWE-601) but worlds apart in consequence. This module turns a
-:class:`~redirectible.engine.finding.Finding` into a concrete impact statement
--- and, crucially, marks each one ``proven`` only when the scan *independently
-established* it, never when it is inferred from the flow's shape alone.
+An auth-return parameter can make an open redirect more consequential, but its
+name alone does not prove token theft. This module marks a credential-like
+parameter as observed only when a matching L4 canary record contains a
+non-empty value. That proves delivery of the value to the canary; it does not
+prove the value is genuine, unexpired, or redeemable.
 
-The strongest, fully provable impact is credential exfiltration. The canary
-sink records the full query string of every hit, so when that log shows a
-secret-bearing parameter -- an OAuth ``code``, an ``access_token``/``id_token``,
-a SAML assertion, a session ticket -- arriving at the attacker host, the token
-theft is *observed*, not asserted: a real server appended the credential to the
-attacker-controlled redirect target and the browser delivered it out of band.
-
-When the redirect only lands off-site at a parameter that *looks* like an auth
-return (``redirect_uri``, ``state``, ``RelayState``...) but no credential was
-seen in the canary log, the token-theft risk is reported ``proven=False``: the
-flow shape warrants raising it, the scan did not prove it, and the PoC says so
-("manual verification required"). This is the honest line between the two.
+When no credential-like value is observed, auth/SSO-related parameters may still
+be classified as potential token-exposure risks, with ``proven=False``.
 """
 
 from __future__ import annotations
@@ -27,6 +17,8 @@ from typing import TYPE_CHECKING
 from urllib.parse import parse_qs, urlsplit
 
 from pydantic import BaseModel
+
+from .verify import Tier
 
 if TYPE_CHECKING:  # pragma: no cover - typing only, no runtime import cycle
     from .finding import Finding
@@ -39,18 +31,17 @@ AUTH_PARAMS: frozenset[str] = frozenset(
     {"redirect_uri", "redirecturi", "relaystate", "return", "returnurl", "callback", "state"}
 )
 
-#: Query keys whose value is an OAuth/OIDC bearer credential: if one of these
-#: reaches the attacker host, the authorization code or token itself is stolen.
+#: Query keys commonly used for OAuth/OIDC credentials. A non-empty value
+#: reaching the canary is observed delivery, not validation of the credential.
 OAUTH_CODE_KEYS: frozenset[str] = frozenset({"code", "access_token", "id_token"})
 
-#: The broader set of secret-bearing query keys. Seeing any of these in the
-#: canary's hit log is proof a credential crossed to the attacker origin.
+#: The broader set of credential-like query keys. A matching L4 hit proves
+#: non-empty parameter-value delivery to the canary, not token validity.
 CREDENTIAL_QUERY_KEYS: frozenset[str] = OAUTH_CODE_KEYS | frozenset(
     {"token", "samlresponse", "assertion", "ticket", "jwt", "session", "sessionid", "sid"}
 )
 
-#: ``redirect_uri``-family parameters: an open redirect here is specifically an
-#: OAuth/OIDC authorization-code (or implicit-token) theft primitive.
+#: ``redirect_uri``-family parameters commonly occur in OAuth/OIDC flows.
 OAUTH_REDIRECT_PARAMS: frozenset[str] = frozenset(
     {"redirect_uri", "redirecturi", "redirect_url", "redirecturl", "callback", "callback_url"}
 )
@@ -76,9 +67,8 @@ class Impact(BaseModel):
     """The concrete consequence of a finding, and whether the scan proved it."""
 
     category: ImpactClass
-    #: True only when the scan independently established this consequence (a
-    #: canary-logged credential, a confirmed off-site landing, a JS sink). False
-    #: means the flow shape warrants it but a live flow is needed to confirm.
+    #: True only when this scanner established the described observation. A
+    #: canary-observed query value is not proof that the value is valid/redeemable.
     proven: bool
     cwe: str
     #: Leaked credential query keys the canary actually logged, if any.
@@ -112,7 +102,12 @@ def credentials_in_query(query: str) -> list[str]:
     Run against the canary sink's recorded hit query: any key returned is a
     secret the attacker host actually received.
     """
-    present = {k.lower() for k in parse_qs(query, keep_blank_values=True)}
+    values = parse_qs(query, keep_blank_values=False)
+    present = {
+        key.lower()
+        for key, items in values.items()
+        if any(value.strip() for value in items)
+    }
     return [k for k in sorted(CREDENTIAL_QUERY_KEYS) if k in present]
 
 
@@ -142,15 +137,28 @@ def classify_impact(finding: Finding) -> Impact:
             ),
         )
 
-    # 2. A credential the canary independently logged at the attacker host:
-    #    proven exfiltration, no inference.
-    leaked = credentials_in_query(finding.canary_hit["query"]) if finding.canary_hit else []
+    # 2. A credential-like value is observed only when the exact nonce was
+    #    independently logged at the exact canary path, and finding is L4.
+    hit = finding.canary_hit
+    valid_canary_evidence = (
+        finding.confidence_tier >= Tier.L4_OOB_PROVEN
+        and finding.canary_seen
+        and bool(finding.canary_nonce)
+        and hit is not None
+        and hit.get("nonce") == finding.canary_nonce
+        and hit.get("path") == f"/{finding.canary_nonce}"
+    )
+    leaked = (
+        credentials_in_query(str(hit.get("query", "")))
+        if valid_canary_evidence and hit is not None
+        else []
+    )
     if leaked:
         keys = ", ".join(f"`{k}`" for k in leaked)
         proof = (
-            f"The canary sink logged {keys} arriving at the attacker host "
-            f"(nonce `{finding.canary_nonce}`) -- the credential was delivered "
-            "out of band, not inferred."
+            f"The canary sink logged a non-empty {keys} query parameter at the "
+            f"attacker host (nonce `{finding.canary_nonce}`). Delivery of this "
+            "value was observed; its authenticity and redeemability were not tested."
         )
         if OAUTH_CODE_KEYS & set(leaked):
             return Impact(
@@ -159,7 +167,7 @@ def classify_impact(finding: Finding) -> Impact:
                 cwe=CWE_OPEN_REDIRECT,
                 leaked_params=leaked,
                 oauth_flow=oauth_flow,
-                headline="OAuth authorization code / token theft (proven)",
+                headline="OAuth credential-like parameter delivered (observed)",
                 detail=proof,
             )
         return Impact(
@@ -168,7 +176,7 @@ def classify_impact(finding: Finding) -> Impact:
             cwe=CWE_OPEN_REDIRECT,
             leaked_params=leaked,
             oauth_flow=oauth_flow,
-            headline="Credential exfiltration (proven)",
+            headline="Credential-like parameter delivered (observed)",
             detail=proof,
         )
 
@@ -180,7 +188,7 @@ def classify_impact(finding: Finding) -> Impact:
             proven=False,
             cwe=CWE_OPEN_REDIRECT,
             oauth_flow=oauth_flow,
-            headline="OAuth code / token theft (manual verification required)",
+            headline="OAuth code / token exposure risk (manual verification required)",
             detail=(
                 "The redirect lands off-site at an OAuth/OIDC return parameter. A "
                 "live authorization flow would append the code or token to the "
@@ -194,7 +202,7 @@ def classify_impact(finding: Finding) -> Impact:
             proven=False,
             cwe=CWE_OPEN_REDIRECT,
             oauth_flow=oauth_flow,
-            headline="Token / session leak (manual verification required)",
+            headline="Token / session exposure risk (manual verification required)",
             detail=(
                 "The redirect lands off-site at an SSO/return parameter that can "
                 "carry a session token or SAML assertion. No credential was seen "

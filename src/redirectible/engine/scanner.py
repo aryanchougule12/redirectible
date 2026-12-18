@@ -1,9 +1,9 @@
 """The scan loop: controls -> ranked nonce probes -> ladder -> double-confirm.
 
 ``scan_param`` is the heart of the engine. For one (endpoint, param) it runs the
-false-positive controls, then probes a ranked set of payloads -- each carrying
-its own one-time canary nonce so an out-of-band hit is attributable to exactly
-that probe -- climbs the L0-L4 ladder for each, keeps the strongest, and
+false-positive controls, then probes ranked nonce-bearing payloads so an
+independently observed canary hit can be attributed to exactly one probe. It
+climbs the L0-L4 ladder for each, keeps the strongest, and
 re-verifies every confirmed (L2+) hit with a fresh nonce before emitting it.
 Nothing that the baseline suppresses or the negative control flags is reported.
 """
@@ -11,7 +11,9 @@ Nothing that the baseline suppresses or the negative control flags is reported.
 from __future__ import annotations
 
 import asyncio
+import base64
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from ..canary.sink import mint_nonce
 from ..detect import extract_targets
@@ -70,7 +72,11 @@ def _stronger(current: list[Finding], other: list[Finding]) -> list[Finding]:
 
 
 def _build_candidates(
-    trusted_base: Origin, canary_host: str, *, canary_ip: str | None = None,
+    trusted_base: Origin,
+    canary_host: str,
+    *,
+    canary_ip: str | None = None,
+    canary_port: int | None = None,
     max_dangerous: int = 3,
 ) -> list[Candidate]:
     """Canary nonce payloads (one fresh nonce each) plus dangerous-scheme ones."""
@@ -81,10 +87,14 @@ def _build_candidates(
 
     # One nonce per shape so an OOB hit maps to exactly one payload.
     probe_nonce = mint_nonce()
-    shapes = nonce_payloads(canary_host, probe_nonce, host, trusted_base.scheme, canary_ip)
+    shapes = nonce_payloads(
+        canary_host, probe_nonce, host, trusted_base.scheme, canary_ip, canary_port
+    )
     for i in range(len(shapes)):
         nonce = mint_nonce()
-        payload = nonce_payloads(canary_host, nonce, host, trusted_base.scheme, canary_ip)[i]
+        payload = nonce_payloads(
+            canary_host, nonce, host, trusted_base.scheme, canary_ip, canary_port
+        )[i]
         cands.append(Candidate(payload, evaluate(payload, trusted_base), nonce, i))
 
     # Dangerous-scheme escalation payloads (javascript:/data:) carry no nonce;
@@ -105,6 +115,7 @@ def _build_candidates(
 def _candidates_for(
     injection: Injection, trusted_base: Origin, canary_host: str,
     canary_ip: str | None = None,
+    canary_port: int | None = None,
 ) -> list[Candidate]:
     """Candidates for one injection.
 
@@ -113,8 +124,13 @@ def _candidates_for(
     Every other location consumes a URL and uses the full nonce/dangerous set.
     """
     if injection.location == "header":
-        return [Candidate(canary_host, evaluate(canary_host, trusted_base), None, None)]
-    return _build_candidates(trusted_base, canary_host, canary_ip=canary_ip)
+        authority = (
+            f"{canary_host}:{canary_port}" if canary_port is not None else canary_host
+        )
+        return [Candidate(authority, evaluate(authority, trusted_base), None, None)]
+    return _build_candidates(
+        trusted_base, canary_host, canary_ip=canary_ip, canary_port=canary_port
+    )
 
 
 def _chain_hops(chain: ChainResult) -> list[ChainHop]:
@@ -272,8 +288,13 @@ class Scanner:
         ):
             return []  # detector misfires here; everything is suspect
 
+        canary_port = urlsplit(self.canary_base).port
         candidates = _candidates_for(
-            injection, trusted_base, self.canary_host, self.canary_ip
+            injection,
+            trusted_base,
+            self.canary_host,
+            self.canary_ip,
+            canary_port,
         )
         results = await asyncio.gather(
             *(self._verify(c, entry, param, headers, injection) for c in candidates),
@@ -325,6 +346,27 @@ class Scanner:
         severity: Severity = classify_severity(
             param, dangerous=xss, scheme=final.scheme if final else None
         )
+        request = injection.place(entry, param, best_c.payload)
+        raw_headers = {**(headers or {}), **request.headers}
+        # Evidence bundles should not persist authentication material.
+        sensitive_header_markers = (
+            "authorization",
+            "cookie",
+            "token",
+            "secret",
+            "session",
+            "api-key",
+            "apikey",
+            "credential",
+        )
+        request_headers = {
+            key: (
+                "[REDACTED]"
+                if any(marker in key.lower() for marker in sensitive_header_markers)
+                else value
+            )
+            for key, value in raw_headers.items()
+        }
         finding = Finding(
             target=entry,
             param=param,
@@ -345,6 +387,12 @@ class Scanner:
             reproduced=reproduced,
             stop_reason=best_v.notes,
             injection=injection.label,
+            request_method=request.method.upper(),
+            request_headers=request_headers,
+            request_body_b64=(
+                base64.b64encode(request.body).decode("ascii")
+                if request.body is not None else None
+            ),
         )
         return [finding.model_copy(update={"impact": classify_impact(finding)})]
 
@@ -393,7 +441,12 @@ class Scanner:
             return v.tier >= Tier.L2_CHAIN
         nonce2 = mint_nonce()
         payload2 = nonce_payloads(
-            self.canary_host, nonce2, trusted_base.host, trusted_base.scheme, self.canary_ip
+            self.canary_host,
+            nonce2,
+            trusted_base.host,
+            trusted_base.scheme,
+            self.canary_ip,
+            urlsplit(self.canary_base).port,
         )[candidate.shape_index]
         recheck = Candidate(
             payload2, evaluate(payload2, trusted_base), nonce2, candidate.shape_index
