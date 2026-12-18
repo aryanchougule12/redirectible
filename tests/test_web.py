@@ -431,6 +431,7 @@ async def test_websocket_streams_confirmed_findings_live() -> None:
     assert queued_candidates
     assert all(f["url"] and f["param"] and f["source"] for f in queued_candidates)
     assert all(f["priority"] for f in queued_candidates)
+    assert all(f["family"] for f in queued_candidates)
     scanned_pairs = {
         (f["url"], f["param"])
         for f in frames
@@ -461,6 +462,7 @@ def test_stat_frame_preserves_candidate_metadata() -> None:
         reason="observed_parameter",
         param="next",
         priority="auth",
+        family="oauth_oidc",
         synthetic=False,
     )
     frame = stat_frame(stat)
@@ -469,6 +471,7 @@ def test_stat_frame_preserves_candidate_metadata() -> None:
     assert frame["candidate_status"] == "queued"
     assert frame["param"] == "next"
     assert frame["priority"] == "auth"
+    assert frame["family"] == "oauth_oidc"
     assert frame["synthetic"] is False
 
 
