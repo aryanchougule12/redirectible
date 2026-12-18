@@ -11,7 +11,7 @@ from __future__ import annotations
 import pytest
 
 from redirectible.differential.origin import Origin
-from redirectible.engine.rank import generate_ranked, rank
+from redirectible.engine.rank import generate_ranked, generate_ranked_from_packs, rank
 
 BASE = Origin("https", "trusted.com", None)
 
@@ -94,6 +94,30 @@ def test_generate_ranked_requires_a_base_host() -> None:
     hostless = Origin("https", None, None)
     with pytest.raises(ValueError, match="must have a host"):
         generate_ranked(hostless, "evil.example")
+
+
+
+
+
+def test_generate_ranked_from_packs_is_local_and_ranks_experimental_candidates() -> None:
+    ranked = generate_ranked_from_packs(
+        BASE, "evil.example", ["whatwg-control-strip"], depth=1
+    )
+    payloads = _payloads(ranked)
+    assert any("\\t" in payload or "\\n" in payload or "\\r" in payload for payload in payloads)
+    assert all(item.result.crosses_site for item in ranked)
+    assert all(item.result.disagreement_score > 0 for item in ranked)
+
+
+def test_generate_ranked_from_packs_requires_a_base_host() -> None:
+    hostless = Origin("https", None, None)
+    with pytest.raises(ValueError, match="must have a host"):
+        generate_ranked_from_packs(hostless, "evil.example", ["url-authority"])
+
+
+def test_generate_ranked_from_packs_rejects_unknown_pack() -> None:
+    with pytest.raises(ValueError, match="unknown payload pack"):
+        generate_ranked_from_packs(BASE, "evil.example", ["not-a-pack"])
 
 
 def test_generate_ranked_surfaces_the_clean_classics_near_the_top() -> None:
