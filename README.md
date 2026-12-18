@@ -42,18 +42,18 @@ by definition, the ones most likely to bypass a real check.
    `substring`, `netloc.endswith`, denylist checks, regex sub-domain matches,
    decode-once, …) evaluated against a browser-truth resolver. Disagreement is
    the signal; payloads are generated compositionally and ranked by it.
-2. **Verification ladder (L0–L4)** — every candidate is climbed from "the
-   parameter reaches a sink" up to "an independent canary logged this exact
-   probe". Confidence is earned, not assumed.
+2. **Verification ladder (L0–L4)** — candidates move from sink detection to
+   static redirect-chain resolution, optional real-browser navigation, and
+   independent canary observation when a reachable canary is configured.
 3. **Ground-truth lab** — a self-authored vulnerable app (25 bypassable
    endpoints across distinct validator idioms, sink mechanisms, injection
    surfaces, payload families, an OAuth authorize flow and a browser-engine
    differential) and 17 hardened / control endpoints, used to measure recall
    and guarantee zero false positives in CI.
-4. **Impact classification** — each finding is mapped to its real consequence
-   (phishing, OAuth code/token theft, credential exfiltration, client-side code
-   execution), and marked *proven* only when the scan established it — e.g. the
-   canary independently logging an OAuth `code` arriving at the attacker host.
+4. **Impact classification** — findings distinguish observed redirect behavior,
+   potential auth-flow exposure, and non-empty credential-like values delivered
+   to the canary. Delivery is not treated as proof that a token is valid or
+   redeemable.
 5. **Evidence bundles** — each confirmed finding becomes a submittable directory:
    a written PoC, the raw request/response, the full redirect chain, the
    out-of-band canary proof, and a repro script.
@@ -80,9 +80,10 @@ $ redirectible scan https://not-in-scope.example/ --scope scope.txt --authorized
 Refused: target host 'not-in-scope.example' is out of scope (good.com). No request sent.
 ```
 
-Every host in this README (`trusted.com`, `evil.example`, `127.0.0.1`,
-`localhost`) is a **lab-only placeholder** — the bundled lab and canary run
-locally and no real site is ever contacted. See [`SECURITY.md`](SECURITY.md).
+Every host in the bundled examples (`trusted.com`, `evil.example`,
+`127.0.0.1`, `localhost`) is a **lab-only placeholder**. The local lab and
+in-process canary are used for offline tests; live L4 verification requires a
+separately reachable canary service. See [`SECURITY.md`](SECURITY.md).
 
 ## Architecture
 
