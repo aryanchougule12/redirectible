@@ -10,6 +10,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from contextlib import AsyncExitStack
 from pathlib import Path
+from typing import Any
 
 import pytest
 from typer.testing import CliRunner
@@ -329,6 +330,40 @@ def test_hunt_runs_against_lab_active_sources(
     assert "recon" in res.stdout.lower()
     assert "candidate" in res.stdout.lower()
     assert (tmp_path / "hunt").is_dir()
+
+
+def test_hunt_max_depth_defaults_to_ten_and_zero_is_unbounded(
+    runner: CliRunner, lab_target: _CountingTarget, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # _run_hunt imports CrawlSource at call time, so patching the module it
+    # imports from captures the max_depth it builds the crawler with.
+    import redirectible.discovery.active as active
+
+    real = active.CrawlSource
+    captured: list[int | None] = []
+
+    def _spy(*args: Any, **kwargs: Any) -> Any:
+        captured.append(kwargs.get("max_depth"))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(active, "CrawlSource", _spy)
+
+    base = ["hunt", "trusted.com", "--sources", "crawl", "--authorized", "--rate", "0"]
+
+    captured.clear()
+    res = runner.invoke(cli.app, [*base, "--out", str(tmp_path / "d")])
+    assert res.exit_code == 0, res.stdout
+    assert captured == [10]  # no --max-depth -> the new default
+
+    captured.clear()
+    res = runner.invoke(cli.app, [*base, "--max-depth", "0", "--out", str(tmp_path / "d0")])
+    assert res.exit_code == 0, res.stdout
+    assert captured == [None]  # 0 -> unbounded
+
+    captured.clear()
+    res = runner.invoke(cli.app, [*base, "--max-depth", "4", "--out", str(tmp_path / "d4")])
+    assert res.exit_code == 0, res.stdout
+    assert captured == [4]
 
 
 def test_build_fuzz_defaults_off_with_builtin_params() -> None:

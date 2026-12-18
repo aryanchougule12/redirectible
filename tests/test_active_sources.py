@@ -7,6 +7,8 @@ prove the crawler never touches the off-host decoy or a robots-disallowed path.
 
 from __future__ import annotations
 
+import asyncio
+import time
 import urllib.parse
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -26,6 +28,7 @@ from redirectible.discovery.active._html import extract_links
 from redirectible.discovery.active.jsmine import mine_js
 from redirectible.discovery.active.sitemap import _parse_sitemap
 from redirectible.engine.browser_verify import playwright_available
+from redirectible.engine.concurrency import HostRateLimiter, RateLimitedFetcher
 from redirectible.engine.probe import AsgiFetcher, Fetcher
 from redirectible.engine.scope import Scope
 from redirectible.lab.app import SPA_RENDERED_LINK, create_app
@@ -359,6 +362,108 @@ async def test_render_links_extracts_from_rendered_dom() -> None:
     if links is None:
         pytest.skip("no Chromium browser available")
     assert "/x?next=/y" in links
+
+
+@dataclass
+class _LatencyFetcher:
+    """A graph fetcher that sleeps ``rtt`` seconds per fetch, recording order.
+
+    Lets a test prove the crawl fetches a level's pages concurrently: with N
+    leaves at one depth, a serial crawl needs ``(N + 1) * rtt`` wall time while a
+    concurrent one needs about two round trips (the root, then the batch).
+    """
+
+    pages: dict[str, str]
+    rtt: float
+    seen: list[str] = field(default_factory=list)
+
+    async def fetch(
+        self,
+        url: str,
+        headers: Mapping[str, str] | None = None,
+        *,
+        method: str = "GET",
+        body: bytes | None = None,
+    ) -> ProbeResponse:
+        self.seen.append(url)
+        await asyncio.sleep(self.rtt)
+        path = urlsplit(url).path or "/"
+        return ProbeResponse(status_code=200, headers={}, text=self.pages.get(path, ""))
+
+
+@dataclass
+class _TimedRecorder:
+    """A Fetcher that records the wall-clock moment each fetch actually runs."""
+
+    inner: Fetcher
+    stamps: list[float] = field(default_factory=list)
+
+    async def fetch(
+        self,
+        url: str,
+        headers: Mapping[str, str] | None = None,
+        *,
+        method: str = "GET",
+        body: bytes | None = None,
+    ) -> ProbeResponse:
+        self.stamps.append(time.perf_counter())
+        return await self.inner.fetch(url, headers, method=method, body=body)
+
+
+async def test_crawler_fetches_a_depth_level_concurrently() -> None:
+    # Root links to N leaves, all at depth 1. A serial crawl would pay one RTT
+    # per page ((N + 1) * rtt); the parallel crawl fetches the whole level in one
+    # batch, so wall time is about two RTTs regardless of N.
+    rtt = 0.05
+    n = 8
+    leaves = [f"/p{i}" for i in range(n)]
+    root = "".join(f"<a href='{p}'>x</a>" for p in leaves)
+    pages = {"/": root} | {p: "" for p in leaves}
+    fetcher = _LatencyFetcher(pages, rtt=rtt)
+    source = CrawlSource(fetcher, concurrency=n, start_url="https://par.test/")
+
+    start = time.perf_counter()
+    got = [u async for u in source.urls(Scope.resolve("par.test"))]
+    elapsed = time.perf_counter() - start
+
+    # Every leaf was discovered (the set is identical to a serial crawl's).
+    paths = {urlsplit(u).path for u in got}
+    assert paths == {"/", *leaves}
+    # Serial would need >= (n + 1) * rtt = 0.45s; concurrent is ~2 * rtt.
+    assert elapsed < (n / 2) * rtt, f"crawl was not concurrent: {elapsed:.3f}s"
+
+
+async def test_crawler_parallel_pool_still_obeys_rate_limiter() -> None:
+    # The same HostRateLimiter that caps the serial hunt must still cap the
+    # parallel crawl: the concurrency pool removes the stall, it does not raise
+    # the per-host request rate.
+    rate = 10.0
+    n_leaves = 20
+    leaves = [f"/p{i}" for i in range(n_leaves)]
+    root = "".join(f"<a href='{p}'>x</a>" for p in leaves)
+    pages = {"/": root} | {p: "" for p in leaves}
+    recorder = _TimedRecorder(_GraphFetcher(pages))
+    limiter = HostRateLimiter(rate)
+    limited = RateLimitedFetcher(recorder, limiter)
+    source = CrawlSource(limited, concurrency=n_leaves, start_url="https://rl.test/")
+
+    start = time.perf_counter()
+    got = [u async for u in source.urls(Scope.resolve("rl.test"))]
+    elapsed = time.perf_counter() - start
+
+    total = n_leaves + 1  # root + every leaf
+    assert len(got) == total
+    # Token bucket: burst = max(1, rate) tokens up front, then `rate`/s. The
+    # pool cannot outrun that, so the run cannot finish faster than the bucket
+    # allows -- proof the rate ceiling held despite N concurrent fetches.
+    min_elapsed = (total - max(1.0, rate)) / rate
+    assert elapsed >= min_elapsed * 0.9, f"parallel pool outran the rate: {elapsed:.3f}s"
+    # No 1-second window ever holds more than burst + rate requests.
+    stamps = sorted(recorder.stamps)
+    ceiling = max(1.0, rate) + rate
+    for i, t0 in enumerate(stamps):
+        in_window = sum(1 for t in stamps[i:] if t < t0 + 1.0)
+        assert in_window <= ceiling, f"{in_window} fetches in one second (> {ceiling})"
 
 
 # --- sitemap ---------------------------------------------------------------

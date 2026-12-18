@@ -431,6 +431,29 @@ async def test_max_urls_field_feeds_the_crawler() -> None:
     assert crawl.max_urls == 7
 
 
+def test_max_depth_field_defaults_to_ten_and_zero_means_unbounded() -> None:
+    from redirectible.discovery.active import CrawlSource
+
+    explicit = config_from_form(
+        {"target": _HOST, "authorized": True, "src_crawl": True, "max_depth": "3"}
+    )
+    assert explicit.max_depth == 3
+
+    missing = config_from_form({"target": _HOST, "authorized": True, "src_crawl": True})
+    assert missing.max_depth == 10
+
+    unbounded = config_from_form(
+        {"target": _HOST, "authorized": True, "src_crawl": True, "max_depth": "0"}
+    )
+    assert unbounded.max_depth is None
+
+    # The depth and the concurrency both reach the crawler the dashboard builds.
+    sources = assemble_sources(("crawl",), scoped=_lab_scoped(), start=_START, config=explicit)
+    crawl = next(s for s in sources if isinstance(s, CrawlSource))
+    assert crawl.max_depth == 3
+    assert crawl.concurrency == explicit.concurrency
+
+
 async def test_stop_drains_the_pipeline_to_a_complete_result() -> None:
     app = create_web_app(runner=_slow_lab_runner)
     async with _ASGIWebSocket(app) as ws:

@@ -145,11 +145,13 @@ def config_from_form(form: Mapping[str, Any]) -> RunConfig:
 
         fuzz = _build_fuzz(True, None, 2000, 400)
 
+    # A depth of 0 in the form means "no hop ceiling" -> None (unbounded).
+    depth = _as_int(form.get("max_depth"), 10)
     return RunConfig(
         target=target,
         sources=keys,
         max_urls=_as_int(form.get("max_urls"), 20000),
-        max_depth=None,
+        max_depth=None if depth == 0 else depth,
         render=_as_bool(form.get("render")),
         rate=_as_float(form.get("rate"), 5.0),
         concurrency=_as_int(form.get("concurrency"), 8),
@@ -173,6 +175,7 @@ def _config_payload(config: RunConfig) -> dict[str, Any]:
         "exact_host": config.exact_host,
         "sources": list(config.sources),
         "max_urls": config.max_urls,
+        "max_depth": config.max_depth,
         "render": config.render,
         "rate": config.rate,
         "concurrency": config.concurrency,
@@ -513,6 +516,7 @@ _INDEX_HTML = """<!DOCTYPE html>
       <legend>limits</legend>
       <div class="row nums">
         <label>max URLs <input type="number" id="max_urls" value="20000" min="1" /></label>
+        <label>max depth <input type="number" id="max_depth" value="10" min="0" /></label>
         <label>rate <input type="number" id="rate" value="5" step="0.5" min="0" /></label>
         <label>concurrency <input type="number" id="concurrency" value="8" min="1" /></label>
         <label>workers <input type="number" id="workers" value="4" min="1" /></label>
@@ -582,7 +586,8 @@ function readForm() {
     all: $("all").checked, passive_only: $("passive_only").checked,
     render: $("render").checked, fuzz: $("fuzz").checked,
     exact_host: $("exact_host").checked,
-    max_urls: $("max_urls").value, rate: $("rate").value,
+    max_urls: $("max_urls").value, max_depth: $("max_depth").value,
+    rate: $("rate").value,
     concurrency: $("concurrency").value, workers: $("workers").value,
   };
   for (const [key] of SOURCES) form["src_" + key] = $("src_" + key).checked;

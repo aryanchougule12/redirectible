@@ -544,6 +544,10 @@ async def _run_hunt(
     if targets_file is not None and not targets_file.exists():
         raise typer.BadParameter(f"--targets-file {targets_file} does not exist")
 
+    # A --max-depth of 0 means "no hop ceiling": translate it to None, which the
+    # crawler reads as unbounded. Any positive value is kept as-is.
+    effective_depth = None if max_depth == 0 else max_depth
+
     if scope_file is not None:
         scope = Scope.from_file(scope_file)
     else:
@@ -597,7 +601,8 @@ async def _run_hunt(
                 crawl = CrawlSource(
                     scoped,
                     max_urls=max_urls,
-                    max_depth=max_depth,
+                    max_depth=effective_depth,
+                    concurrency=concurrency,
                     start_url=start,
                     render=render,
                 )
@@ -688,9 +693,9 @@ def hunt(
         typer.Option("--sources", help="Comma list: w,cc,urlscan,otx,crawl,sitemap,js."),
     ] = None,
     max_depth: Annotated[
-        int | None,
-        typer.Option("--max-depth", help="Crawl hop ceiling (default: unbounded, exhaustive)."),
-    ] = None,
+        int,
+        typer.Option("--max-depth", help="Crawl hop ceiling (default 10; 0 = unbounded)."),
+    ] = 10,
     max_urls: Annotated[
         int, typer.Option("--max-urls", help="Cap URLs per active source.")
     ] = 20000,
