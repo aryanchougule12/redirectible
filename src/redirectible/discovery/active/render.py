@@ -9,23 +9,25 @@ from urllib.parse import urlsplit
 from ...engine.scope import Scope, ScopeView
 from ._html import extract_navigation_links
 
-PageRenderer = Callable[[str, ScopeView], Awaitable[list[str] | None]]
+RequestPolicy = Callable[[str], Awaitable[bool]]
+PageRenderer = Callable[[str, ScopeView, RequestPolicy], Awaitable[list[str] | None]]
 
 
 async def render_links(
     url: str,
     scope: ScopeView | None = None,
+    request_policy: RequestPolicy | None = None,
     *,
     timeout_ms: int = 8000,
     user_agent: str = "redirectible/0.1",
 ) -> list[str] | None:
-    """Render an in-scope page and extract links without making off-scope requests.
+    """Render a page while applying scope (and optional robots) to every request.
 
-    Every browser request (main document, redirects, scripts, frames and other
-    subresources) passes through a context route that checks the same scope used
-    by the HTTP crawler. When called directly without a scope, HTTP(S) pages are
-    restricted to their exact host; data: pages are allowed only for offline tests
-    and cannot issue external network requests.
+    The context route covers the main document, redirects, scripts, frames and
+    subresources. The crawler supplies request_policy, which checks both the
+    current scope and the cached robots rules for the request's origin. Direct
+    HTTP(S) calls without a policy are restricted to their exact host. data:
+    pages are allowed only for offline tests and cannot issue external requests.
 
     Returns None when Playwright/Chromium is unavailable or rendering fails.
     """
@@ -42,18 +44,20 @@ async def render_links(
         except ValueError:
             return None
 
-    if effective_scope is not None:
-        if not effective_scope.allows(url):
+    if request_policy is not None:
+        if not await request_policy(url):
             return []
-        scope_for_route = effective_scope
+    elif effective_scope is not None and not effective_scope.allows(url):
+        return []
 
-        def allowed(candidate: str) -> bool:
-            return scope_for_route.allows(candidate)
-    else:
+    async def allowed(candidate: str) -> bool:
+        if request_policy is not None:
+            return await request_policy(candidate)
+        if effective_scope is not None:
+            return effective_scope.allows(candidate)
         # For a data: document, permit the document itself but no external
         # HTTP(S), file:, or other requests from scripts/subresources.
-        def allowed(candidate: str) -> bool:
-            return urlsplit(candidate).scheme.lower() == "data"
+        return urlsplit(candidate).scheme.lower() == "data"
 
     try:
         async with async_playwright() as pw:
@@ -69,7 +73,7 @@ async def render_links(
                 )
                 try:
                     async def scope_guard(route: Any, request: Any) -> None:
-                        if allowed(request.url):
+                        if await allowed(request.url):
                             await route.continue_()
                         else:
                             await route.abort()
