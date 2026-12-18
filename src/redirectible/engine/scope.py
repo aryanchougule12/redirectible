@@ -173,7 +173,12 @@ class Scope:
         # not, so other-port candidates of the same host are out of scope.
         port = _explicit_port(target)
         registrable = Origin("https", host).registrable_domain
-        if exact_host or not include_subdomains or is_ip_or_loopback(host) or registrable is None:
+        if (
+            exact_host
+            or not include_subdomains
+            or is_ip_or_loopback(host)
+            or registrable is None
+        ):
             # Exact-host default, explicit exact-host override, IP/loopback, and
             # unknown suffixes always remain narrow.
             return cls(exact=frozenset({host}), port=port)
