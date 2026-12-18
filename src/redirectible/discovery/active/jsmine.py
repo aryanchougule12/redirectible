@@ -20,14 +20,14 @@ from ._html import extract_script_srcs
 
 # Redirect sinks whose string argument is a navigation target.
 _SINKS = (
-    re.compile(r"location\\.href\\s*=\\s*['\\"]([^'\\"]+)['\\"]", re.IGNORECASE),
-    re.compile(r"window\\.open\\(\\s*['\\"]([^'\\"]+)['\\"]", re.IGNORECASE),
-    re.compile(r"\\.assign\\(\\s*['\\"]([^'\\"]+)['\\"]", re.IGNORECASE),
-    re.compile(r"\\.replace\\(\\s*['\\"]([^'\\"]+)['\\"]", re.IGNORECASE),
-    re.compile(r"window\\.location\\s*=\\s*['\\"]([^'\\"]+)['\\"]", re.IGNORECASE),
+    re.compile(r"location\.href\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE),
+    re.compile(r"window\.open\(\s*['\"]([^'\"]+)['\"]", re.IGNORECASE),
+    re.compile(r"\.assign\(\s*['\"]([^'\"]+)['\"]", re.IGNORECASE),
+    re.compile(r"\.replace\(\s*['\"]([^'\"]+)['\"]", re.IGNORECASE),
+    re.compile(r"window\.location\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE),
 )
 # Bare absolute-URL string literals anywhere in the script.
-_ABSOLUTE = re.compile(r"['\\"](https?://[^'\\"]+)['\\"]", re.IGNORECASE)
+_ABSOLUTE = re.compile(r"['\"](https?://[^'\"]+)['\"]", re.IGNORECASE)
 
 
 def _is_url_shaped(value: str) -> bool:
