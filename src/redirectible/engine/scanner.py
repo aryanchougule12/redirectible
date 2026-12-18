@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import base64
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from ..canary.sink import mint_nonce
 from ..detect import extract_targets
