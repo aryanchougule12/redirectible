@@ -329,10 +329,22 @@ class Scanner:
         request = injection.place(entry, param, best_c.payload)
         raw_headers = {**(headers or {}), **request.headers}
         # Evidence bundles should not persist authentication material.
+        sensitive_header_markers = (
+            "authorization",
+            "cookie",
+            "token",
+            "secret",
+            "session",
+            "api-key",
+            "apikey",
+            "credential",
+        )
         request_headers = {
-            key: ("[REDACTED]" if key.lower() in {
-                "authorization", "proxy-authorization", "cookie", "set-cookie"
-            } else value)
+            key: (
+                "[REDACTED]"
+                if any(marker in key.lower() for marker in sensitive_header_markers)
+                else value
+            )
             for key, value in raw_headers.items()
         }
         finding = Finding(
