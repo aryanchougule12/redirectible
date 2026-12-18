@@ -64,47 +64,49 @@ def test_from_target_locks_to_target_host() -> None:
     assert not scope.allows("http://evil.test/")
 
 
-def test_resolve_apex_includes_whole_subtree() -> None:
-    # The default is now the host and its entire subtree: apex + all subdomains.
+def test_resolve_defaults_to_exact_host() -> None:
     scope = Scope.resolve("bbc.com")
-    assert scope.allows("https://bbc.com/x")  # apex
+    assert scope.allows("https://bbc.com/x")
+    assert not scope.allows("https://www.bbc.com/x")
+    assert not scope.allows("https://accounts.bbc.com/x")
+
+
+def test_resolve_includes_subdomains_only_when_explicitly_requested() -> None:
+    scope = Scope.resolve("bbc.com", include_subdomains=True)
+    assert scope.allows("https://bbc.com/x")
     assert scope.allows("https://www.bbc.com/x")
     assert scope.allows("https://accounts.bbc.com/x")
     assert scope.allows("https://session.bbc.com/x")
-    assert scope.allows("https://a.b.bbc.com/x")  # nested
+    assert scope.allows("https://a.b.bbc.com/x")
 
 
-def test_resolve_include_subdomains_flag_is_a_noop() -> None:
-    # The deprecated flag is accepted and changes nothing: subtree either way.
-    for flag in (False, True):
-        scope = Scope.resolve("bbc.com", include_subdomains=flag)
-        assert scope.allows("https://bbc.com/x")
-        assert scope.allows("https://accounts.bbc.com/x")
-
-
-def test_resolve_subdomain_target_scopes_to_its_own_subtree() -> None:
-    # A subdomain target now admits itself + its subtree, but never siblings or
-    # the apex: accounts.bbc.com -> accounts.bbc.com + *.accounts.bbc.com.
+def test_resolve_subdomain_target_defaults_to_exact_host() -> None:
     scope = Scope.resolve("accounts.bbc.com")
-    assert scope.allows("https://accounts.bbc.com/x")  # itself
-    assert scope.allows("https://a.accounts.bbc.com/x")  # its subtree
-    assert not scope.allows("https://session.bbc.com/x")  # sibling, out
-    assert not scope.allows("https://bbc.com/x")  # apex, out
+    assert scope.allows("https://accounts.bbc.com/x")
+    assert not scope.allows("https://a.accounts.bbc.com/x")
+    assert not scope.allows("https://session.bbc.com/x")
+    assert not scope.allows("https://bbc.com/x")
 
 
-def test_resolve_www_alias_widens_to_registrable_domain() -> None:
-    # A leading www. is the canonical apex alias: www.bbc.com means the same
-    # site as bbc.com, so it widens to the whole registrable domain and admits
-    # sibling subdomains that *.www.bbc.com would have excluded.
-    scope = Scope.resolve("www.bbc.com")
+def test_resolve_subdomain_target_opt_in_stays_within_its_subtree() -> None:
+    scope = Scope.resolve("accounts.bbc.com", include_subdomains=True)
+    assert scope.allows("https://accounts.bbc.com/x")
+    assert scope.allows("https://a.accounts.bbc.com/x")
+    assert not scope.allows("https://session.bbc.com/x")
+    assert not scope.allows("https://bbc.com/x")
+
+
+def test_resolve_www_alias_is_exact_by_default_and_widens_only_on_opt_in() -> None:
+    exact = Scope.resolve("www.bbc.com")
+    assert exact.exact == frozenset({"www.bbc.com"})
+    assert not exact.allows_host("accounts.bbc.com")
+    scope = Scope.resolve("www.bbc.com", include_subdomains=True)
     assert scope.wildcards == frozenset({"bbc.com"})
     assert scope.allows_host("accounts.bbc.com")
     assert scope.allows_host("session.bbc.com")
-    assert scope.allows_host("bbc.com")  # the apex itself
+    assert scope.allows_host("bbc.com")
     assert scope.allows_host("www.bbc.com")
-    # bbc.com unchanged; a non-www subdomain still keeps only its own subtree.
-    assert Scope.resolve("bbc.com").wildcards == frozenset({"bbc.com"})
-    sub = Scope.resolve("accounts.bbc.com")
+    sub = Scope.resolve("accounts.bbc.com", include_subdomains=True)
     assert sub.wildcards == frozenset({"accounts.bbc.com"})
     assert not sub.allows_host("www.bbc.com")
     assert not sub.allows_host("session.bbc.com")
@@ -113,7 +115,7 @@ def test_resolve_www_alias_widens_to_registrable_domain() -> None:
 def test_resolve_www_alias_on_multi_label_psl_suffix() -> None:
     # www. widening uses the registrable domain, so a multi-label public suffix
     # resolves to the apex: www.bbc.co.uk -> bbc.co.uk + *.bbc.co.uk.
-    scope = Scope.resolve("www.bbc.co.uk")
+    scope = Scope.resolve("www.bbc.co.uk", include_subdomains=True)
     assert scope.wildcards == frozenset({"bbc.co.uk"})
     assert scope.allows_host("news.bbc.co.uk")
     assert not scope.allows("https://bbc.co.uk.evil.com/")
@@ -136,7 +138,7 @@ def test_resolve_www_alias_still_rejects_lookalikes() -> None:
 
 
 def test_resolve_exact_host_locks_to_single_host() -> None:
-    # The --exact-host opt-out: exactly this host, no subdomains.
+    # Explicit exact-host mode is also narrow (and now matches the default).
     scope = Scope.resolve("bbc.com", exact_host=True)
     assert scope.allows("https://bbc.com/x")
     assert not scope.allows("https://www.bbc.com/x")
@@ -166,7 +168,7 @@ def test_resolve_accepts_scheme_and_schemeless_and_psl_apex() -> None:
     assert Scope.resolve("bbc.com").allows("https://bbc.com/")
     # A multi-label public suffix: bbc.co.uk is a registrable apex, so it gets
     # its own subtree (not treated as a subdomain of co.uk).
-    scope = Scope.resolve("bbc.co.uk")
+    scope = Scope.resolve("bbc.co.uk", include_subdomains=True)
     assert scope.allows("https://bbc.co.uk/")
     assert scope.allows("https://news.bbc.co.uk/")
     assert not scope.allows("https://bbc.co.uk.evil.com/")
