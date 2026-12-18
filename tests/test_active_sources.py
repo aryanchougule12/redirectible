@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import time
 import urllib.parse
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
@@ -429,7 +429,9 @@ async def test_crawler_exact_host_does_not_follow_subdomain() -> None:
 async def test_crawler_render_finds_js_injected_links() -> None:
     # /pages/spa builds its one link in script: the static extractor sees none,
     # but a rendering crawler surfaces it (fake renderer, offline).
-    async def fake_render(url: str, _scope: ScopeView) -> list[str] | None:
+    async def fake_render(
+        url: str, _scope: ScopeView, _policy: Callable[[str], Awaitable[bool]]
+    ) -> list[str] | None:
         return [SPA_RENDERED_LINK] if url.endswith("/pages/spa") else []
 
     static = _lab_fetcher()
@@ -446,7 +448,9 @@ async def test_crawler_render_finds_js_injected_links() -> None:
 async def test_crawler_render_degrades_cleanly_without_browser() -> None:
     # A renderer that reports no browser (None): the crawl falls back to static,
     # flags the degrade, and never crashes.
-    async def no_browser(url: str, _scope: ScopeView) -> list[str] | None:
+    async def no_browser(
+        url: str, _scope: ScopeView, _policy: Callable[[str], Awaitable[bool]]
+    ) -> list[str] | None:
         return None
 
     fetcher = _lab_fetcher()
