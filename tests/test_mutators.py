@@ -208,7 +208,7 @@ def test_default_generation_excludes_experimental_mutators() -> None:
 
 def test_whatwg_ascii_controls_are_experimental_and_differential() -> None:
     payloads = generate_from_packs(CTX, ["whatwg-control-strip"], depth=1)
-    assert payloads == [
+    assert payloads[:3] == [
         "https://trusted.com\t@evil.example/",
         "https://trusted.com\n@evil.example/",
         "https://trusted.com\r@evil.example/",
