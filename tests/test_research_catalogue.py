@@ -36,6 +36,21 @@ def test_research_catalogue_distinguishes_primary_and_aggregated_sources() -> No
     assert "confidential" in by_id["ox-sample-pentest-report-2026"].caveat.lower()
 
 
+def test_ctfd_cve_advisory_is_separate_and_marked_unreviewed() -> None:
+    by_id = {source.id: source for source in RESEARCH_SOURCES}
+    researcher = by_id["ctfd-researcher-cve-2026-78145"]
+    advisory = by_id["ctfd-ghsa-cve-2026-78145"]
+    assert researcher.published_date == "2026-05-13"
+    assert advisory.published_date == "2026-08-24"
+    assert advisory.evidence_grade == "aggregated_summary"
+    assert "unreviewed" in advisory.caveat.lower()
+
+
+def test_pentest_report_assessment_date_is_not_mislabelled_as_publication_date() -> None:
+    by_id = {source.id: source for source in RESEARCH_SOURCES}
+    assert by_id["ox-sample-pentest-report-2026"].published_date is None
+
+
 def test_research_catalogue_records_unverified_ideas_without_promoting_mutators() -> None:
     mutators = set(registered_mutators())
     techniques = {technique.id: technique for technique in RESEARCH_TECHNIQUES}

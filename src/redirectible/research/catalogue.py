@@ -199,6 +199,25 @@ RESEARCH_SOURCES: tuple[ResearchSource, ...] = (
         ),
     ),
     ResearchSource(
+        id="ctfd-ghsa-cve-2026-78145",
+        title="CTFd open redirect in _is_safe_url",
+        publisher="GitHub Advisory Database (unreviewed; CNA: VulDB)",
+        kind="security_advisory",
+        evidence_grade="aggregated_summary",
+        url="https://github.com/advisories/GHSA-9x8r-fvqr-38vh",
+        published_date="2026-08-24",
+        cve_ids=("CVE-2026-78145",),
+        tags=("ctfd", "next", "relative-path", "open-redirect"),
+        summary=(
+            "Unreviewed GitHub advisory record for the CTFd _is_safe_url open redirect; "
+            "the related original researcher writeup is indexed separately."
+        ),
+        caveat=(
+            "The advisory is explicitly marked unreviewed and lists VulDB as CNA. "
+            "Treat this record as secondary metadata, not a vendor-reviewed advisory."
+        ),
+    ),
+    ResearchSource(
         id="webob-cve-2026-44889",
         title="WebOb Location header normalization open redirect",
         publisher="GitHub Advisory Database / Pylons Project",
@@ -445,7 +464,10 @@ RESEARCH_SOURCES: tuple[ResearchSource, ...] = (
             "Secondary summary of an Internet Bug Bounty disclosure about "
             "redirecting on authorization errors before requiring consent."
         ),
-        caveat="The source describes the original as a discussion; validate applicability per provider.",
+        caveat=(
+            "The source describes the original as a discussion; validate "
+            "applicability per provider."
+        ),
     ),
     ResearchSource(
         id="bugbounty-oauth-chain-2026",
@@ -464,7 +486,10 @@ RESEARCH_SOURCES: tuple[ResearchSource, ...] = (
             "Secondary summary of an OAuth chain where domain-level redirect URI "
             "validation and a same-domain open redirect exposed a token fragment."
         ),
-        caveat="The original Medium writeup belongs to its author; this catalogue links rather than copies it.",
+        caveat=(
+            "The original Medium writeup belongs to its author; this catalogue "
+            "links rather than copies it."
+        ),
     ),
     ResearchSource(
         id="bugbounty-respondly-oauth-2014",
@@ -492,7 +517,7 @@ RESEARCH_SOURCES: tuple[ResearchSource, ...] = (
             "https://www.ox.security/wp-content/uploads/2024/12/"
             "SAMPLE_Penetration_Test_Report.pdf"
         ),
-        published_date="2026-06-08",
+        published_date=None,
         cve_ids=(),
         tags=("penetration-test", "open-redirect", "api", "remediation"),
         summary=(
@@ -521,6 +546,7 @@ RESEARCH_TECHNIQUES: tuple[ResearchTechnique, ...] = (
             "jenkins-advisory-cve-2026-53437",
             "jenkins-researcher-cve-2026-53437",
             "ctfd-researcher-cve-2026-78145",
+            "ctfd-ghsa-cve-2026-78145",
         ),
         mutator="whatwg_relative_authority_strip",
         required_validation=(
@@ -655,11 +681,37 @@ def validate_research_catalogue() -> None:
     known_mutators = set(registered_mutators())
     experimental_mutators = set(EXPERIMENTAL_MUTATORS)
 
+    valid_kinds = {
+        "research_paper",
+        "vendor_advisory",
+        "security_advisory",
+        "researcher_writeup",
+        "bug_bounty_aggregator",
+        "penetration_test_sample",
+        "standard",
+        "testing_guide",
+        "security_article",
+    }
+    valid_grades = {
+        "primary_advisory",
+        "researcher_original",
+        "standards_body",
+        "testing_guidance",
+        "technical_research",
+        "aggregated_summary",
+        "sample_report",
+    }
     for source in RESEARCH_SOURCES:
         parts = urlsplit(source.url)
         if parts.scheme != "https" or not parts.netloc:
             raise ValueError(f"research source {source.id} must use an HTTPS URL")
-        if not source.title.strip() or not source.publisher.strip() or not source.summary.strip():
+        if source.kind not in valid_kinds or source.evidence_grade not in valid_grades:
+            raise ValueError(f"research source {source.id} has an unknown kind or evidence grade")
+        if (
+            not source.title.strip()
+            or not source.publisher.strip()
+            or not source.summary.strip()
+        ):
             raise ValueError(f"research source {source.id} is missing descriptive metadata")
         if source.published_date is not None:
             try:
@@ -687,10 +739,22 @@ def validate_research_catalogue() -> None:
                 raise ValueError(
                     f"research technique {technique.id} must use an experimental mutator"
                 )
-        if technique.state == "research_only" and technique.mutator is not None:
-            raise ValueError(
-                f"research-only technique {technique.id} must not expose an active mutator"
-            )
+        elif technique.state == "implemented_stable":
+            if technique.mutator is None or technique.mutator not in known_mutators:
+                raise ValueError(
+                    f"stable research technique {technique.id} requires a registered mutator"
+                )
+            if technique.mutator in experimental_mutators:
+                raise ValueError(
+                    f"stable research technique {technique.id} cannot use an experimental mutator"
+                )
+        elif technique.state in {"research_only", "safe_control"}:
+            if technique.mutator is not None:
+                raise ValueError(
+                    f"{technique.state} technique {technique.id} must not expose an active mutator"
+                )
+        else:
+            raise ValueError(f"research technique {technique.id} has an unknown state")
 
 
 def research_catalogue_document() -> dict[str, object]:

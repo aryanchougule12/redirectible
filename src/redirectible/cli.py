@@ -1179,7 +1179,9 @@ def research_sources(
     for source in RESEARCH_SOURCES:
         published = source.published_date or "date not specified"
         cves = f" [{', '.join(source.cve_ids)}]" if source.cve_ids else ""
-        typer.echo(f"{source.id} · {source.evidence_grade} · {published}{cves}")
+        typer.echo(
+            f"{source.id} · {source.kind} · {source.evidence_grade} · {published}{cves}"
+        )
         typer.echo(f"  {source.title} — {source.publisher}")
         typer.echo(f"  {source.url}")
         typer.echo(f"  {source.summary}")

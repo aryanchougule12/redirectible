@@ -133,7 +133,7 @@ def test_research_sources_cli_lists_provenance_and_unvalidated_ideas(
     res = runner.invoke(cli.app, ["research-sources"])
     assert res.exit_code == 0, res.output
     assert "CVE-2026-53437" in res.output
-    assert "bugbounty-aggregator" in res.output
+    assert "bug_bounty_aggregator" in res.output
     assert "research_only" in res.output
 
 
@@ -149,6 +149,8 @@ def test_research_sources_cli_json_is_machine_readable(runner: CliRunner) -> Non
         source["id"] == "authlib-cve-2026-41479"
         for source in document["sources"]
     )
+
+
 
 def test_version(runner: CliRunner) -> None:
     from importlib.metadata import version as _v

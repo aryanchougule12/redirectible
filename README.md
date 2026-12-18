@@ -219,10 +219,10 @@ for Redirectible. It includes vendor advisories, researcher writeups, standards,
 OWASP testing guidance, bug-bounty report summaries and a public penetration-test
 sample. Inspect it with:
 
-\`\`\`bash
+```bash
 redirectible research-sources
 redirectible research-sources --json
-\`\`\`
+```
 
 Each source records its publisher, source kind, evidence grade, URL, publication
 date when the source explicitly states one, related CVEs, tags and a short
