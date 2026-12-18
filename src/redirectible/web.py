@@ -40,7 +40,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, Response
 
 from .engine.finding import Finding
 from .engine.pipeline import Stat
@@ -285,7 +285,19 @@ def create_web_app(runner: HuntRunner | None = None) -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse)
     def index() -> HTMLResponse:
-        return HTMLResponse(_INDEX_HTML)
+        return HTMLResponse(
+            _INDEX_HTML,
+            headers={"Cache-Control": "no-store, max-age=0"},
+        )
+
+    @app.get("/dashboard.js")
+    def dashboard_javascript() -> Response:
+        """Serve dashboard code as a same-origin asset (CSP-friendly, uncached)."""
+        return Response(
+            _DASHBOARD_JS,
+            media_type="application/javascript",
+            headers={"Cache-Control": "no-store, max-age=0"},
+        )
 
     @app.post("/api/config")
     async def api_config(form: dict[str, Any]) -> JSONResponse:
@@ -617,7 +629,7 @@ _INDEX_HTML = """<!DOCTYPE html>
   <h1>redirectible</h1>
   <span class="sub">live open-redirect hunt · localhost only</span>
   <span class="sub" id="scope"></span>
-  <span class="sub" id="client-status" aria-live="polite">client: waiting for JavaScript</span>
+  <span class="sub" id="client-status" aria-live="polite">client: loading /dashboard.js</span>
 </header>
 <main>
   <section id="left">
@@ -1885,4 +1897,18 @@ _INDEX_HTML = _INDEX_HTML.replace(
     "__PASSIVE_SOURCE_CHECKBOXES__", _source_checkbox_markup(True)
 ).replace(
     "__ACTIVE_SOURCE_CHECKBOXES__", _source_checkbox_markup(False)
+)
+
+# Serve executable client code separately from the document. This avoids
+# dependence on inline-script permissions and makes browser loading observable.
+_SCRIPT_OPEN = "<script>" + chr(10)
+_SCRIPT_CLOSE = chr(10) + "</script>"
+_script_start = _INDEX_HTML.index(_SCRIPT_OPEN)
+_script_body_start = _script_start + len(_SCRIPT_OPEN)
+_script_end = _INDEX_HTML.index(_SCRIPT_CLOSE, _script_body_start)
+_DASHBOARD_JS = _INDEX_HTML[_script_body_start:_script_end]
+_INDEX_HTML = (
+    _INDEX_HTML[:_script_start]
+    + '<script src="/dashboard.js" defer></script>'
+    + _INDEX_HTML[_script_end + len(_SCRIPT_CLOSE):]
 )
