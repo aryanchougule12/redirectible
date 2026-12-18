@@ -24,13 +24,14 @@ async def test_browser_check_skips_sensitive_headers() -> None:
 
 
 async def test_browser_check_replays_method_headers_and_body(monkeypatch: Any) -> None:
-    captured: dict[str, Any] = {}
+    captured: list[dict[str, Any]] = []
 
     class FakeRoute:
-        request = SimpleNamespace(headers={"user-agent": "test-browser", "accept": "*/*"})
+        def __init__(self, url: str, headers: dict[str, str]) -> None:
+            self.request = SimpleNamespace(url=url, headers=headers)
 
         async def continue_(self, **kwargs: Any) -> None:
-            captured.update(kwargs)
+            captured.append(kwargs)
 
     class FakePage:
         url = "https://canary.example/nonce"
@@ -39,8 +40,18 @@ async def test_browser_check_replays_method_headers_and_body(monkeypatch: Any) -
         async def route(self, _pattern: str, handler: Any) -> None:
             self.handler = handler
 
-        async def goto(self, _url: str, **_kwargs: Any) -> None:
-            await self.handler(FakeRoute())
+        async def goto(self, url: str, **_kwargs: Any) -> None:
+            await self.handler(
+                FakeRoute(
+                    url,
+                    {"user-agent": "test-browser", "accept": "*/*"},
+                )
+            )
+            # Model Playwright's inherited route header overrides on redirect.
+            redirected_headers = dict(captured[0]["headers"])
+            await self.handler(
+                FakeRoute("https://canary.example/nonce", redirected_headers)
+            )
 
     class FakeBrowser:
         async def new_page(self) -> FakePage:
@@ -76,8 +87,10 @@ async def test_browser_check_replays_method_headers_and_body(monkeypatch: Any) -
     result = await browser_check(request)
 
     assert result.final_host == "canary.example"
-    assert captured["method"] == "POST"
-    assert captured["post_data"] == request.body
-    assert captured["headers"]["x-tenant-context"] == "tenant-marker"
-    assert captured["headers"]["content-type"] == "application/json"
-    assert captured["headers"]["user-agent"] == "test-browser"
+    assert captured[0]["method"] == "POST"
+    assert captured[0]["post_data"] == request.body
+    assert captured[0]["headers"]["x-tenant-context"] == "tenant-marker"
+    assert captured[0]["headers"]["content-type"] == "application/json"
+    assert captured[0]["headers"]["user-agent"] == "test-browser"
+    assert "x-tenant-context" not in captured[1]["headers"]
+    assert "content-type" not in captured[1]["headers"]
