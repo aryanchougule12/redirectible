@@ -15,7 +15,7 @@ from __future__ import annotations
 from collections.abc import AsyncIterator
 from typing import Protocol
 
-from ..engine.scope import Scope
+from ..engine.scope import ScopeView
 
 
 class UrlSource(Protocol):
@@ -23,11 +23,15 @@ class UrlSource(Protocol):
 
     Implementations are async generators: ``async for url in source.urls(scope)``.
     ``key`` is the short token used by ``--sources`` (e.g. ``"w"``, ``"crawl"``).
+
+    ``scope`` is a :class:`~redirectible.engine.scope.ScopeView`, so a source
+    reads it live: when the operator promotes a domain mid-run, the source's
+    next scope check reflects the widened scope with no restart.
     """
 
     key: str
 
-    def urls(self, scope: Scope) -> AsyncIterator[str]:
+    def urls(self, scope: ScopeView) -> AsyncIterator[str]:
         """Yield in-scope URLs discovered for ``scope``. Off-scope URLs are dropped here."""
         ...
 

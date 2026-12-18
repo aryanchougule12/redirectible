@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from ...engine.scope import Scope
+from ...engine.scope import ScopeView
 from ._http import get_with_retry
 
 _COLLINFO_URL = "https://index.commoncrawl.org/collinfo.json"
@@ -61,7 +61,7 @@ class CommonCrawlSource:
     retries: int = 3
     base_delay: float = 0.5
 
-    async def urls(self, scope: Scope) -> AsyncIterator[str]:
+    async def urls(self, scope: ScopeView) -> AsyncIterator[str]:
         domain = scope.query_domain
         url_match = f"*.{domain}/*" if scope.subdomains_in_scope else f"{domain}/*"
         collinfo = await get_with_retry(

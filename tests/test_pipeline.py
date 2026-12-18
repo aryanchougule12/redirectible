@@ -34,7 +34,7 @@ from redirectible.engine.hunt import run_hunt
 from redirectible.engine.pipeline import ParamScanner, run_hunt_stream
 from redirectible.engine.probe import AsgiFetcher, Fetcher, ProbeConfig, ProbeScheduler
 from redirectible.engine.scanner import Scanner
-from redirectible.engine.scope import Scope, ScopedFetcher
+from redirectible.engine.scope import Scope, ScopedFetcher, ScopeView
 from redirectible.lab.app import create_app
 from redirectible.lab.manifest import CANARY_HOST
 
@@ -160,7 +160,7 @@ class _FixedSource:
         self.key = key
         self._urls = urls
 
-    async def urls(self, scope: Scope) -> AsyncIterator[str]:
+    async def urls(self, scope: ScopeView) -> AsyncIterator[str]:
         for url in self._urls:
             yield url
 
@@ -179,6 +179,140 @@ async def test_url_from_two_sources_is_scanned_once() -> None:
     )
     # Two sources emitted the same URL; the shared seen-set collapsed it to one.
     assert counting.calls == [(url, "next")]
+
+
+# --- interactive scope promotion (Spec E3) ----------------------------------
+
+
+class _HostGraph:
+    """An offline host-aware fetcher: ``"host/path" -> HTML``, recording fetches."""
+
+    def __init__(self, pages: Mapping[str, str]) -> None:
+        self.pages = dict(pages)
+        self.seen: list[str] = []
+
+    async def fetch(
+        self,
+        url: str,
+        headers: Mapping[str, str] | None = None,
+        *,
+        method: str = "GET",
+        body: bytes | None = None,
+    ) -> ProbeResponse:
+        from urllib.parse import urlsplit
+
+        self.seen.append(url)
+        parts = urlsplit(url)
+        key = f"{parts.hostname}{parts.path or '/'}"
+        return ProbeResponse(status_code=200, headers={}, text=self.pages.get(key, ""))
+
+
+async def test_promotion_widens_scope_and_feeds_the_new_host() -> None:
+    from redirectible.engine.pipeline import Stat
+    from redirectible.engine.scope import LiveScope
+
+    # trusted.com links an in-scope candidate and two off-scope hosts. Only
+    # partner.io is promoted; other.io must stay untouched throughout.
+    pages = {
+        "trusted.com/": (
+            '<a href="/go?next=/a">in</a>'
+            '<a href="https://partner.io/open?next=/p">promote-me</a>'
+            '<a href="https://other.io/leak?next=/o">leave-me</a>'
+        ),
+        "partner.io/": '<a href="/open?next=/p">self</a>',
+        "partner.io/open": "",
+    }
+    fetcher = _HostGraph(pages)
+    sched = ProbeScheduler(fetcher, ProbeConfig(concurrency=8, per_host_interval=0.0))
+    live = LiveScope(Scope.resolve(_HOST))
+    scoped = ScopedFetcher(sched, live)
+    counting = _CountingScanner()
+
+    stats: list[Stat] = []
+    shutdown = asyncio.Event()
+    promotions: asyncio.Queue[str] = asyncio.Queue()
+    offscope_seen = asyncio.Event()
+
+    def on_stat(s: Stat) -> None:
+        stats.append(s)
+        if s.kind == "offscope" and "partner.io" in s.url:
+            offscope_seen.set()
+
+    start = f"https://{_HOST}/"
+    run = asyncio.create_task(
+        run_hunt_stream(
+            scope=live,
+            sources=[CrawlSource(scoped, max_depth=3, start_url=start)],
+            scanner=counting,
+            trusted_base=Origin("https", _HOST),
+            scoped=scoped,
+            workers=4,
+            on_stat=on_stat,
+            shutdown=shutdown,
+            promotions=promotions,
+        )
+    )
+
+    # The initial crawl surfaces partner.io off-scope; the run stays open.
+    await asyncio.wait_for(offscope_seen.wait(), timeout=5)
+    assert not run.done()  # does NOT finish on initial drain -- waits for shutdown
+
+    # Operator promotes partner.io by clicking one of its off-scope URLs.
+    promotions.put_nowait("https://partner.io/open?next=/p")
+
+    # Wait until the promoted host's candidate has actually been scanned.
+    async def _promoted_scanned() -> None:
+        while not any("partner.io" in e for e, _ in counting.calls):
+            await asyncio.sleep(0.01)
+
+    await asyncio.wait_for(_promoted_scanned(), timeout=5)
+
+    shutdown.set()
+    result = await asyncio.wait_for(run, timeout=5)
+    assert result is not None
+
+    kinds = {s.kind for s in stats}
+    # Scope was widened and announced.
+    assert "scope" in kinds
+    widened = next(s for s in stats if s.kind == "scope")
+    assert "partner.io" in widened.scope
+    # The promoted host's candidate was fed through and scanned.
+    scanned_hosts = {_host(e) for e, _ in counting.calls}
+    assert "partner.io" in scanned_hosts
+    assert _HOST in scanned_hosts
+    # The un-promoted off-scope host was never scanned and never fetched.
+    assert "other.io" not in scanned_hosts
+    assert "other.io" not in {_host(u) for u in fetcher.seen}
+    # Both off-scope hosts were surfaced as display-only telemetry.
+    offscope_hosts = {_host(s.url) for s in stats if s.kind == "offscope"}
+    assert {"partner.io", "other.io"} <= offscope_hosts
+
+
+async def test_no_promotions_queue_finishes_on_initial_drain() -> None:
+    # Spec invariant: with no promotions queue the run terminates on its own when
+    # the sources drain -- the shutdown event is never set here.
+    url = f"https://{_HOST}/go?next=https://{_HOST}/x"
+    scoped = _scoped_lab()
+    counting = _CountingScanner()
+    result = await asyncio.wait_for(
+        run_hunt_stream(
+            scope=Scope.resolve(_HOST),
+            sources=[_FixedSource("a", [url])],
+            scanner=counting,
+            trusted_base=Origin("https", _HOST),
+            scoped=scoped,
+            workers=3,
+        ),
+        timeout=5,
+    )
+    assert counting.calls == [(url, "next")]
+    assert result.recon.candidates >= 1
+
+
+def _host(url: str) -> str | None:
+    from urllib.parse import urlsplit
+
+    return urlsplit(url).hostname
 
 
 # --- backpressure -----------------------------------------------------------
@@ -204,7 +338,7 @@ class _FloodSource:
         self._n = n
         self._gap = gap
 
-    async def urls(self, scope: Scope) -> AsyncIterator[str]:
+    async def urls(self, scope: ScopeView) -> AsyncIterator[str]:
         for i in range(self._n):
             self._gap.produced += 1
             self._gap.peak = max(self._gap.peak, self._gap.produced - self._gap.scanned)
@@ -337,7 +471,7 @@ class _EndlessSource:
     def __init__(self, delay: float = 0.02) -> None:
         self._delay = delay
 
-    async def urls(self, scope: Scope) -> AsyncIterator[str]:
+    async def urls(self, scope: ScopeView) -> AsyncIterator[str]:
         i = 0
         while True:
             yield f"https://{_HOST}/s{i}/go?next=/x"
@@ -413,7 +547,7 @@ async def test_shutdown_before_start_yields_empty_run() -> None:
 class _RogueSource:
     key = "rogue"
 
-    async def urls(self, scope: Scope) -> AsyncIterator[str]:
+    async def urls(self, scope: ScopeView) -> AsyncIterator[str]:
         yield f"https://{_HOST}/go?next=/legit"
         yield "https://evil.example/x?next=/y"
         yield "https://trusted.com.evil.com/z?url=/a"
@@ -469,7 +603,10 @@ async def test_on_stat_is_pure_telemetry_and_is_emitted() -> None:
     teled = {_vuln_identity(f) for f in with_stats.findings if f.confirmed}
     assert plain and teled == plain  # identical findings with or without telemetry
 
-    assert {s.kind for s in stats} == {"source", "funnel", "url"}
+    # The lab references off-scope hosts, so off-scope telemetry is emitted too
+    # (display-only -- those URLs never become candidates or findings, which the
+    # findings-equivalence assertion above confirms).
+    assert {s.kind for s in stats} == {"source", "funnel", "url", "offscope"}
     # Per-source counts cover every active source.
     sourced = {s.source for s in stats if s.kind == "source"}
     assert {"crawl", "sitemap", "js"} <= sourced

@@ -24,32 +24,41 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from typing import Any, cast
 
 import httpx
 
 from redirectible.canary.sink import create_sink_app
+from redirectible.detect import ProbeResponse
 from redirectible.differential.origin import Origin
+from redirectible.discovery.active import CrawlSource
+from redirectible.engine.finding import Finding
 from redirectible.engine.hunt import HuntResult
 from redirectible.engine.pipeline import Stat, run_hunt_stream
 from redirectible.engine.probe import AsgiFetcher, ProbeConfig, ProbeScheduler
 from redirectible.engine.scanner import Scanner
-from redirectible.engine.scope import Scope, ScopedFetcher
+from redirectible.engine.scope import LiveScope, Scope, ScopedFetcher, ScopeView
 from redirectible.lab.app import create_app
 from redirectible.lab.manifest import CANARY_HOST
 from redirectible.tui import FindingFn, ProgressFn, RunConfig, StatFn, assemble_sources
-from redirectible.web import _BIND_HOST, config_from_form, create_web_app, run_web
+from redirectible.web import (
+    _BIND_HOST,
+    config_from_form,
+    create_web_app,
+    run_web,
+    stat_frame,
+)
 
 _HOST = "trusted.com"
 _START = f"https://{_HOST}/"
 
 
-def _lab_scoped() -> ScopedFetcher:
+def _lab_scoped(scope: ScopeView | None = None) -> ScopedFetcher:
     sched = ProbeScheduler(
         AsgiFetcher(create_app()), ProbeConfig(concurrency=8, per_host_interval=0.0)
     )
-    return ScopedFetcher(sched, Scope.resolve(_HOST))
+    return ScopedFetcher(sched, scope if scope is not None else Scope.resolve(_HOST))
 
 
 def _lab_scanner(scoped: ScopedFetcher) -> Scanner:
@@ -68,10 +77,12 @@ async def _lab_runner(
     on_stat: object,
     progress: object,
     shutdown: asyncio.Event,
+    promotions: asyncio.Queue[str] | None = None,
 ) -> HuntResult:
     """Drive the real streaming pipeline against the ASGI lab."""
-    scope = Scope.resolve(_HOST)
-    scoped = _lab_scoped()
+    resolved = Scope.resolve(_HOST)
+    scope: ScopeView = LiveScope(resolved) if promotions is not None else resolved
+    scoped = _lab_scoped(scope)
     scanner = _lab_scanner(scoped)
     sources = assemble_sources(config.sources, scoped=scoped, start=_START, config=config)
     return await run_hunt_stream(
@@ -88,6 +99,7 @@ async def _lab_runner(
         on_finding=cast(FindingFn, on_finding),
         on_stat=cast(StatFn, on_stat),
         shutdown=shutdown,
+        promotions=promotions,
     )
 
 
@@ -96,7 +108,7 @@ class _SlowSource:
 
     key = "slow"
 
-    async def urls(self, scope: Scope) -> AsyncIterator[str]:
+    async def urls(self, scope: ScopeView) -> AsyncIterator[str]:
         for i in range(50):
             yield f"https://{_HOST}/vuln/startswith?next=/x{i}"
             await asyncio.sleep(0.02)
@@ -109,8 +121,10 @@ async def _slow_lab_runner(
     on_stat: object,
     progress: object,
     shutdown: asyncio.Event,
+    promotions: asyncio.Queue[str] | None = None,
 ) -> HuntResult:
-    scope = Scope.resolve(_HOST)
+    resolved = Scope.resolve(_HOST)
+    scope: ScopeView = LiveScope(resolved) if promotions is not None else resolved
     scoped = _lab_scoped()
     scanner = _lab_scanner(scoped)
     return await run_hunt_stream(
@@ -126,6 +140,84 @@ async def _slow_lab_runner(
         on_finding=cast(FindingFn, on_finding),
         on_stat=cast(StatFn, on_stat),
         shutdown=shutdown,
+        promotions=promotions,
+    )
+
+
+class _HostGraph:
+    """Offline host-aware fetcher (``"host/path" -> HTML``) for promotion tests."""
+
+    def __init__(self, pages: Mapping[str, str]) -> None:
+        self.pages = dict(pages)
+        self.seen: list[str] = []
+
+    async def fetch(
+        self,
+        url: str,
+        headers: Mapping[str, str] | None = None,
+        *,
+        method: str = "GET",
+        body: bytes | None = None,
+    ) -> ProbeResponse:
+        from urllib.parse import urlsplit
+
+        self.seen.append(url)
+        parts = urlsplit(url)
+        key = f"{parts.hostname}{parts.path or '/'}"
+        return ProbeResponse(status_code=200, headers={}, text=self.pages.get(key, ""))
+
+
+class _NullScanner:
+    """A scanner that reaches every candidate but confirms nothing."""
+
+    async def scan_param(
+        self,
+        entry: str,
+        param: str | None,
+        trusted_base: Origin,
+        *,
+        headers: dict[str, str] | None = None,
+        synthetic: bool = False,
+    ) -> list[Finding]:
+        return []
+
+
+async def _promote_runner(
+    config: RunConfig,
+    *,
+    on_finding: object,
+    on_stat: object,
+    progress: object,
+    shutdown: asyncio.Event,
+    promotions: asyncio.Queue[str] | None = None,
+) -> HuntResult:
+    """Drive the real pipeline over a controlled two-host graph.
+
+    trusted.com references an off-scope host (partner.io); the socket test
+    promotes it and checks the scope frame comes back.
+    """
+    pages = {
+        f"{_HOST}/": '<a href="/go?next=/a">in</a><a href="https://partner.io/open?next=/p">out</a>',
+        "partner.io/": '<a href="/open?next=/p">self</a>',
+        "partner.io/open": "",
+    }
+    fetcher = _HostGraph(pages)
+    sched = ProbeScheduler(fetcher, ProbeConfig(concurrency=8, per_host_interval=0.0))
+    resolved = Scope.resolve(_HOST)
+    scope: ScopeView = LiveScope(resolved) if promotions is not None else resolved
+    scoped = ScopedFetcher(sched, scope)
+    return await run_hunt_stream(
+        scope=scope,
+        sources=[CrawlSource(scoped, max_depth=3, start_url=f"https://{_HOST}/")],
+        scanner=_NullScanner(),
+        trusted_base=Origin("https", _HOST),
+        scoped=scoped,
+        workers=4,
+        progress=cast(ProgressFn, progress),
+        on_finding=cast(FindingFn, on_finding),
+        on_stat=cast(StatFn, on_stat),
+        shutdown=shutdown,
+        promotions=promotions,
     )
 
 
@@ -199,6 +291,42 @@ class _ASGIWebSocket:
             if frame["type"] in {"finished", "error"}:
                 return frames
 
+    async def drain_with_stop(self, expected_sources: set[str]) -> list[dict[str, Any]]:
+        """Drain, sending ``stop`` once every requested source has drained.
+
+        The dashboard run stays open past the initial crawl so the operator can
+        promote off-scope hosts, so a one-shot test ends it explicitly. Each
+        source emits its ``source`` frame only after it has produced every URL,
+        so by the time all of them have arrived the whole corpus is discovered
+        and queued; the graceful ``stop`` then scans every in-flight candidate
+        before the ``finished`` frame, exactly as a real operator's Stop does.
+        """
+        frames: list[dict[str, Any]] = []
+        seen: set[str] = set()
+        stopped = False
+        while True:
+            frame = await self.receive_json()
+            frames.append(frame)
+            if frame["type"] == "source":
+                seen.add(frame["source"])
+                if not stopped and expected_sources <= seen:
+                    await self.send_json({"action": "stop"})
+                    stopped = True
+            if frame["type"] in {"finished", "error"}:
+                return frames
+
+    async def read_until(
+        self, pred: Any, collected: list[dict[str, Any]]
+    ) -> dict[str, Any]:
+        """Read frames (appending to ``collected``) until one matches ``pred``."""
+        while True:
+            frame = await self.receive_json()
+            collected.append(frame)
+            if frame["type"] == "error":
+                raise AssertionError(f"run errored before match: {frame}")
+            if pred(frame):
+                return frame
+
 
 # --- HTTP routes ------------------------------------------------------------
 
@@ -237,7 +365,7 @@ async def test_websocket_streams_confirmed_findings_live() -> None:
                 "src_js": True,
             }
         )
-        frames = await ws.drain()
+        frames = await ws.drain_with_stop({"crawl", "sitemap", "js"})
 
     kinds = [f["type"] for f in frames]
     assert kinds[0] == "started"
@@ -285,11 +413,53 @@ async def test_finished_frame_reports_recon_totals() -> None:
         await ws.send_json(
             {"target": _HOST, "authorized": True, "src_crawl": True, "src_sitemap": True}
         )
-        frames = await ws.drain()
+        frames = await ws.drain_with_stop({"crawl", "sitemap"})
     finished = next(f for f in frames if f["type"] == "finished")
     assert finished["discovered"] >= finished["candidates"] >= 0
     finding_count = len([f for f in frames if f["type"] == "finding"])
     assert finished["findings"] >= finding_count
+
+
+def test_stat_frame_maps_offscope_and_scope() -> None:
+    # Spec E2: off-scope telemetry carries the referenced URL, its source and its
+    # host; the scope-widen signal carries the new scope description.
+    off = stat_frame(Stat(kind="offscope", url="https://evil.co.uk/x", source="crawl"))
+    assert off == {
+        "type": "offscope",
+        "url": "https://evil.co.uk/x",
+        "source": "crawl",
+        "host": "evil.co.uk",
+    }
+    widened = stat_frame(Stat(kind="scope", scope="*.partner.io, trusted.com"))
+    assert widened == {"type": "scope", "scope": "*.partner.io, trusted.com"}
+
+
+async def test_promote_over_socket_widens_scope() -> None:
+    app = create_web_app(runner=_promote_runner)
+    async with _ASGIWebSocket(app) as ws:
+        await ws.send_json({"target": _HOST, "authorized": True, "src_crawl": True})
+        frames: list[dict[str, Any]] = []
+        # An off-scope reference to partner.io is surfaced, carrying its host.
+        off = await ws.read_until(
+            lambda f: f["type"] == "offscope" and f.get("host") == "partner.io",
+            frames,
+        )
+        assert "partner.io" in off["url"]
+
+        # Promote it over the socket; the server routes it into the run.
+        await ws.send_json({"action": "promote", "url": off["url"]})
+        scope_frame = await ws.read_until(lambda f: f["type"] == "scope", frames)
+        assert "partner.io" in scope_frame["scope"]
+
+        # The now-in-scope host is crawled (url frames for it arrive).
+        await ws.read_until(
+            lambda f: f["type"] == "url" and "partner.io" in f.get("url", ""),
+            frames,
+        )
+
+        await ws.send_json({"action": "stop"})
+        tail = await ws.drain()
+    assert tail[-1]["type"] == "finished"
 
 
 async def test_post_config_maps_checkboxes_to_sources() -> None:

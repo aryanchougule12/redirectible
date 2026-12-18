@@ -59,7 +59,7 @@ from .concurrency import SeenSet
 from .finding import Finding
 from .hunt import HuntResult, ReconSummary, SourceCount
 from .probe import ProbeError
-from .scope import Scope, ScopedFetcher
+from .scope import LiveScope, ScopedFetcher, ScopeView, _host_of
 
 ProgressFn = Callable[[str], None]
 FindingFn = Callable[[Finding], None]
@@ -81,6 +81,12 @@ class Stat:
     * ``kind="url"`` -- one newly discovered in-scope URL (``url``) just passed
       the scope gate, credited to the ``source`` that first yielded it. Emitted
       live so a front-end can list the surface as it is found.
+    * ``kind="offscope"`` -- one distinct **off-scope** URL (``url``) a crawl saw
+      referenced. It is surfaced display-only and **never fetched**, so it never
+      enters the candidate/scan queues. ``source`` is the crawl that saw it.
+    * ``kind="scope"`` -- the live scope just widened (an operator promote);
+      ``scope`` carries the new :meth:`~redirectible.engine.scope.Scope.describe`
+      string so a front-end can update its header and move a host in-scope.
 
     This is read-only telemetry for a live front-end (the TUI/dashboard). It
     never changes which URLs are fetched or which findings are produced, so the
@@ -99,8 +105,10 @@ class Stat:
     #: Candidates a scan worker could not reach (transport failures), counted and
     #: skipped rather than crashed on.
     unreachable: int = 0
-    #: For ``kind="url"``: the discovered in-scope URL. Empty for other kinds.
+    #: For ``kind="url"`` / ``kind="offscope"``: the URL. Empty for other kinds.
     url: str = ""
+    #: For ``kind="scope"``: the new scope's describe() string. Empty otherwise.
+    scope: str = ""
 
 
 StatFn = Callable[["Stat"], None]
@@ -161,11 +169,12 @@ class _Counters:
     synth: int = 0  # distinct synthetic (active-fuzz) candidates queued
     scanning: int = 0  # candidates a scan worker has picked up
     unreachable: int = 0  # candidates a scan worker could not reach (transport)
+    offscope: int = 0  # distinct off-scope URLs referenced (surfaced, never fetched)
 
 
 async def run_hunt_stream(
     *,
-    scope: Scope,
+    scope: ScopeView,
     sources: Sequence[UrlSource],
     scanner: ParamScanner,
     trusted_base: Origin,
@@ -179,6 +188,8 @@ async def run_hunt_stream(
     on_finding: FindingFn | None = None,
     on_stat: StatFn | None = None,
     shutdown: asyncio.Event | None = None,
+    promotions: asyncio.Queue[str] | None = None,
+    crawl_concurrency: int = 8,
 ) -> HuntResult:
     """Run the streaming pipeline and return the same :class:`HuntResult` as batch.
 
@@ -191,6 +202,17 @@ async def run_hunt_stream(
     discovery->candidate->scan funnel) for a live front-end. Default ``None``
     means it is never called and the pipeline behaves identically, so the
     batch==stream finding equivalence holds with or without a consumer.
+
+    ``promotions`` turns on interactive scope expansion (dashboard only). When a
+    queue is given, ``scope`` must be a
+    :class:`~redirectible.engine.scope.LiveScope`: each item is an off-scope URL
+    the operator chose to promote; its registrable domain is added to scope and
+    a fresh depth-10 crawl of that host is seeded through the SAME ``scoped``
+    fetcher, so the per-host rate limiter and the scope gate still bound it. The
+    run then stays open until ``shutdown`` instead of ending when the initial
+    sources drain. When ``promotions`` is ``None`` (the CLI/batch default), the
+    termination and findings are exactly as before: scope never widens, so
+    batch==stream equivalence is untouched.
     """
     emit = progress or _noop
     emit_stat = on_stat or _noop_stat
@@ -224,6 +246,25 @@ async def run_hunt_stream(
             )
         )
 
+    # Off-scope surfacing. A crawl calls this for each distinct off-scope URL it
+    # sees referenced; it is surfaced display-only and NEVER fetched (it never
+    # touches raw_q / cand_q / scan_q). Deduped globally through the shared seen
+    # set so the same tracker referenced from many pages is reported once.
+    from ..discovery.active.crawler import CrawlSource
+
+    def on_offscope(url: str, _source_url: str) -> None:
+        if not seen.first_time(("offscope", url)):
+            return
+        counters.offscope += 1
+        emit_stat(Stat(kind="offscope", url=url, source="crawl"))
+
+    def attach_offscope(src: UrlSource) -> None:
+        if isinstance(src, CrawlSource):
+            src.on_offscope = on_offscope
+
+    for s in sources:
+        attach_offscope(s)
+
     # Active-fuzz bookkeeping (all touched only inside the single filter worker,
     # so no lock is needed): real params already seen per endpoint template (so a
     # synthesized param never duplicates an observed one), and how many distinct
@@ -253,10 +294,102 @@ async def run_hunt_stream(
         emit(f"{source.key}: {produced} URL(s){note}")
         emit_stat(Stat(kind="source", source=source.key, source_urls=produced))
 
+    async def produce_promoted(source: UrlSource) -> None:
+        # A crawl seeded by an operator promote. Same drain loop as produce(),
+        # but it is not part of the pre-sized recon table: its URLs are credited
+        # to its own key and it reports a progress line, not a SourceCount slot.
+        produced = 0
+        try:
+            async for url in source.urls(scope):
+                if shutdown.is_set():
+                    break
+                produced += 1
+                await raw_q.put((url, source.key))
+        except (SourceError, ProbeError) as exc:
+            emit(f"promoted crawl stopped: {exc}")
+            return
+        except Exception as exc:  # noqa: BLE001 - a promoted crawl must not abort the hunt
+            _log.warning("promoted crawl failed: %s", exc, exc_info=True)
+            emit(f"promoted crawl stopped: unexpected: {exc}")
+            return
+        emit(f"promoted crawl: {produced} URL(s)")
+
+    async def promotion_consumer(
+        live: list[asyncio.Task[None]], live_scope: LiveScope
+    ) -> None:
+        # Drain operator promotions until shutdown. Each item is an off-scope URL
+        # the operator chose; widen scope to its registrable domain, seed a fresh
+        # depth-10 crawl of that host through the SAME scoped fetcher (so the
+        # per-host rate limiter and the scope gate still bound it), and feed the
+        # clicked URL straight in (now in scope). A host with no registrable
+        # domain cannot be promoted. Promotions after shutdown are ignored.
+        assert promotions is not None
+        stop = asyncio.create_task(shutdown.wait())
+        try:
+            while True:
+                nxt = asyncio.create_task(promotions.get())
+                done, _ = await asyncio.wait(
+                    {nxt, stop}, return_when=asyncio.FIRST_COMPLETED
+                )
+                if stop in done:
+                    nxt.cancel()
+                    try:
+                        await nxt
+                    except asyncio.CancelledError:
+                        pass
+                    return
+                url = nxt.result()
+                host = _host_of(url)
+                registrable = Origin("https", host).registrable_domain
+                if registrable is None:
+                    emit(f"cannot promote {host or url!r}: no registrable domain")
+                    continue
+                if live_scope.promote(host):
+                    emit(f"scope widened to *.{registrable} (depth-10 crawl seeded)")
+                    emit_stat(Stat(kind="scope", scope=live_scope.describe()))
+                else:
+                    emit(f"re-crawling {host} (*.{registrable} already in scope)")
+                crawl = CrawlSource(
+                    scoped,
+                    start_url=f"https://{host}/",
+                    max_depth=10,
+                    concurrency=crawl_concurrency,
+                    on_offscope=on_offscope,
+                )
+                live.append(asyncio.create_task(produce_promoted(crawl)))
+                # Feed the clicked URL in directly, credited to the promote. Scope
+                # was widened above, so the scope gate now admits it.
+                await raw_q.put((url, "promote"))
+        finally:
+            stop.cancel()
+            try:
+                await stop
+            except asyncio.CancelledError:
+                pass
+
     async def produce_all() -> None:
-        # All producers run concurrently; one sentinel closes the scope stage
-        # only once every one of them has finished (or shutdown stopped them).
-        await asyncio.gather(*(produce(i, s) for i, s in enumerate(sources)))
+        if promotions is None:
+            # CLI/batch path, unchanged: every producer runs, then ONE sentinel
+            # closes the scope stage once all have finished (or shutdown stopped
+            # them). Scope never widens, so batch==stream equivalence holds.
+            await asyncio.gather(*(produce(i, s) for i, s in enumerate(sources)))
+            await raw_q.put(_STOP)
+            return
+        # Interactive path: keep raw_q open past the initial drain so a later
+        # promote can still feed it. Producers (initial + promoted) run as
+        # tracked tasks; the consumer appends more. Only when shutdown fires do
+        # we stop the consumer, await every live producer, and put the single
+        # sentinel -- so a promoted crawl is always drained before the pipeline
+        # closes.
+        if not isinstance(scope, LiveScope):
+            raise TypeError("promotions require a LiveScope")
+        live: list[asyncio.Task[None]] = [
+            asyncio.create_task(produce(i, s)) for i, s in enumerate(sources)
+        ]
+        consumer = asyncio.create_task(promotion_consumer(live, scope))
+        await shutdown.wait()
+        await consumer
+        await asyncio.gather(*live)
         await raw_q.put(_STOP)
 
     async def scope_dedup() -> None:

@@ -21,7 +21,7 @@ from redirectible.discovery.url_source import UrlSource
 from redirectible.engine.hunt import run_hunt
 from redirectible.engine.probe import AsgiFetcher, ProbeConfig, ProbeScheduler
 from redirectible.engine.scanner import Scanner
-from redirectible.engine.scope import Scope, ScopedFetcher, ScopeViolation
+from redirectible.engine.scope import Scope, ScopedFetcher, ScopeView, ScopeViolation
 from redirectible.lab.app import create_app
 from redirectible.lab.manifest import CANARY_HOST
 
@@ -146,7 +146,7 @@ class _RogueSource:
 
     key = "rogue"
 
-    async def urls(self, scope: Scope) -> AsyncIterator[str]:
+    async def urls(self, scope: ScopeView) -> AsyncIterator[str]:
         yield "https://trusted.com/go?next=/legit"  # in-scope, should survive
         yield "https://evil.example/phish?next=/x"  # off-scope
         yield "https://bbc.com.evil.com/x?redirect_uri=/cb"  # lookalike, off-scope

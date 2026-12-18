@@ -26,7 +26,7 @@ from redirectible.engine.hunt import HuntResult
 from redirectible.engine.pipeline import Stat, run_hunt_stream
 from redirectible.engine.probe import AsgiFetcher, ProbeConfig, ProbeScheduler
 from redirectible.engine.scanner import Scanner
-from redirectible.engine.scope import Scope, ScopedFetcher
+from redirectible.engine.scope import Scope, ScopedFetcher, ScopeView
 from redirectible.lab.app import create_app
 from redirectible.lab.manifest import CANARY_HOST
 from redirectible.tui import RedirectibleTUI, RunConfig, assemble_sources
@@ -58,6 +58,7 @@ async def _lab_runner(
     on_stat: object,
     progress: object,
     shutdown: asyncio.Event,
+    promotions: asyncio.Queue[str] | None = None,
 ) -> HuntResult:
     """A runner that drives the real streaming pipeline against the ASGI lab."""
     scope = Scope.resolve(_HOST)
@@ -180,7 +181,7 @@ class _SlowSource:
 
     key = "slow"
 
-    async def urls(self, scope: Scope) -> AsyncIterator[str]:
+    async def urls(self, scope: ScopeView) -> AsyncIterator[str]:
         for i in range(50):
             yield f"https://{_HOST}/vuln/startswith?next=/x{i}"
             await asyncio.sleep(0.02)
@@ -193,6 +194,7 @@ async def _slow_lab_runner(
     on_stat: object,
     progress: object,
     shutdown: asyncio.Event,
+    promotions: asyncio.Queue[str] | None = None,
 ) -> HuntResult:
     scope = Scope.resolve(_HOST)
     scoped = _lab_scoped()

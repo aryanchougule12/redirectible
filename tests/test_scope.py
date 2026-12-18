@@ -14,6 +14,7 @@ import pytest
 
 from redirectible.detect import ProbeResponse
 from redirectible.engine.scope import (
+    LiveScope,
     Scope,
     ScopedFetcher,
     ScopeViolation,
@@ -211,6 +212,55 @@ async def test_scoped_fetcher_refuses_off_scope_without_sending() -> None:
     assert inner.calls == []
     assert len(sf.refusals) == 1
     assert sf.refusals[0].host == "evil.example"
+
+
+# --- LiveScope: runtime scope promotion (Spec E3) ---------------------------
+
+
+def test_live_scope_promote_adds_registrable_wildcard() -> None:
+    live = LiveScope(Scope.resolve("trusted.com"))
+    # A sibling registrable domain is out of scope until promoted.
+    assert not live.allows_host("x.bbc.co.uk")
+    assert live.promote("www.bbc.co.uk") is True
+    # The whole registrable domain is now in scope (multi-label PSL suffix).
+    assert live.allows_host("bbc.co.uk")
+    assert live.allows_host("x.bbc.co.uk")
+    assert live.allows("https://x.bbc.co.uk/path")
+
+
+def test_live_scope_promote_is_idempotent() -> None:
+    live = LiveScope(Scope.resolve("trusted.com"))
+    assert live.promote("a.example.org") is True
+    # Promoting the same registrable domain again changes nothing.
+    assert live.promote("b.example.org") is False
+    assert live.allows_host("c.example.org")
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "192.168.0.10", "localhost", "::1"])
+def test_live_scope_cannot_promote_without_registrable_domain(host: str) -> None:
+    live = LiveScope(Scope.resolve("trusted.com"))
+    before = live.describe()
+    # A host with no registrable domain (IP/loopback/unknown suffix) is refused.
+    assert live.promote(host) is False
+    assert live.describe() == before  # scope unchanged
+    assert not live.allows_host(host)
+
+
+async def test_scoped_fetcher_over_live_scope_opens_after_promote() -> None:
+    inner = RecordingFetcher()
+    live = LiveScope(Scope.from_entries(["lab.example"]))
+    sf = ScopedFetcher(inner, live)
+
+    # Before promotion the sibling host is refused and never fetched.
+    with pytest.raises(ScopeViolation):
+        await sf.fetch("https://api.partner.io/v1")
+    assert inner.calls == []
+
+    # After the operator promotes it, the very same fetcher admits it.
+    assert live.promote("api.partner.io") is True
+    resp = await sf.fetch("https://api.partner.io/v1")
+    assert resp.status_code == 200
+    assert inner.calls == ["https://api.partner.io/v1"]
 
 
 # --- IP / loopback classifier (CP4) -----------------------------------------

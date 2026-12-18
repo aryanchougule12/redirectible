@@ -115,6 +115,7 @@ class HuntRunner(Protocol):
         on_stat: StatFn,
         progress: ProgressFn,
         shutdown: asyncio.Event,
+        promotions: asyncio.Queue[str] | None = None,
     ) -> Awaitable[HuntResult]: ...
 
 
@@ -172,8 +173,17 @@ async def live_hunt_runner(
     on_stat: StatFn,
     progress: ProgressFn,
     shutdown: asyncio.Event,
+    promotions: asyncio.Queue[str] | None = None,
 ) -> HuntResult:
-    """Default runner: real network fetchers, driving the streaming pipeline."""
+    """Default runner: real network fetchers, driving the streaming pipeline.
+
+    When ``promotions`` is given (the web dashboard passes a queue), the resolved
+    scope is wrapped in a :class:`LiveScope` so an operator promote can widen it
+    at runtime; the same live-scope instance backs both the fetch gate
+    (``ScopedFetcher``) and the pipeline's scope check, so a promotion opens both
+    at once. When ``promotions`` is ``None`` (CLI/batch), the frozen ``Scope`` is
+    used throughout -- exactly today's path.
+    """
     from contextlib import AsyncExitStack
 
     from .cli import _PASSIVE_KEYS as passive_keys
@@ -187,16 +197,20 @@ async def live_hunt_runner(
     from .differential.origin import Origin
     from .engine.pipeline import run_hunt_stream
     from .engine.scanner import Scanner
-    from .engine.scope import Scope, record_authorization, target_host
+    from .engine.scope import LiveScope, Scope, ScopeView, record_authorization, target_host
 
     # The Authorized tick is the acknowledgement; the form will not start a run
     # without it, so record it here so the engine treats the host as authorized.
     record_authorization()
 
-    scope = Scope.resolve(config.target, exact_host=config.exact_host)
+    resolved = Scope.resolve(config.target, exact_host=config.exact_host)
     host = target_host(config.target)
-    if not host or not scope.allows_host(host):
-        raise ValueError(f"target host {host!r} is out of scope ({scope.describe()})")
+    if not host or not resolved.allows_host(host):
+        raise ValueError(f"target host {host!r} is out of scope ({resolved.describe()})")
+    # One live-scope instance threads through the fetch gate and the pipeline so
+    # a promote widens both; with no promotions queue the frozen scope is used
+    # unchanged, keeping the CLI/batch path identical.
+    scope: ScopeView = LiveScope(resolved) if promotions is not None else resolved
     progress(f"scope: {scope.describe()}")
     start = config.target if "://" in config.target else f"https://{config.target}"
     trusted_base = Origin("https", host)
@@ -244,6 +258,8 @@ async def live_hunt_runner(
             on_finding=on_finding,
             on_stat=on_stat,
             shutdown=shutdown,
+            promotions=promotions,
+            crawl_concurrency=config.concurrency,
         )
         from .discovery.active import CrawlSource
 

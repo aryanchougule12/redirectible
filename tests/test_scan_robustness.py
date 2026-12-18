@@ -35,7 +35,7 @@ from redirectible.engine.probe import (
     TransportProbeError,
 )
 from redirectible.engine.scanner import Scanner, ScanTarget
-from redirectible.engine.scope import Scope, ScopedFetcher
+from redirectible.engine.scope import Scope, ScopedFetcher, ScopeView
 from redirectible.engine.verify import Tier
 from redirectible.lab.app import create_app
 
@@ -164,7 +164,7 @@ class _ListSource:
     key: str
     items: list[str] = field(default_factory=list)
 
-    async def urls(self, scope: Scope) -> AsyncIterator[str]:
+    async def urls(self, scope: ScopeView) -> AsyncIterator[str]:
         for url in self.items:
             yield url
 
@@ -173,7 +173,7 @@ class _ListSource:
 class _ExplodingSource:
     key: str = "boom"
 
-    async def urls(self, scope: Scope) -> AsyncIterator[str]:
+    async def urls(self, scope: ScopeView) -> AsyncIterator[str]:
         if False:  # pragma: no cover - make this an async generator
             yield ""
         raise RuntimeError("source SDK blew up")

@@ -191,6 +191,17 @@ def stat_frame(stat: Stat) -> dict[str, Any]:
         return {"type": "source", "source": stat.source, "urls": stat.source_urls}
     if stat.kind == "url":
         return {"type": "url", "url": stat.url, "source": stat.source}
+    if stat.kind == "offscope":
+        from .engine.scope import _host_of
+
+        return {
+            "type": "offscope",
+            "url": stat.url,
+            "source": stat.source,
+            "host": _host_of(stat.url),
+        }
+    if stat.kind == "scope":
+        return {"type": "scope", "scope": stat.scope}
     return {
         "type": "funnel",
         "discovered": stat.discovered,
@@ -297,6 +308,7 @@ async def _run_socket(
     """
     events: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue()
     shutdown = asyncio.Event()
+    promotions: asyncio.Queue[str] = asyncio.Queue()
     finding_index = 0
 
     def on_finding(f: Finding) -> None:
@@ -316,8 +328,15 @@ async def _run_socket(
         try:
             while True:
                 msg = await websocket.receive_json()
-                if isinstance(msg, dict) and msg.get("action") == "stop":
+                if not isinstance(msg, dict):
+                    continue
+                action = msg.get("action")
+                if action == "stop":
                     shutdown.set()
+                elif action == "promote":
+                    url = msg.get("url")
+                    if isinstance(url, str) and url:
+                        promotions.put_nowait(url)
         except (WebSocketDisconnect, RuntimeError):
             shutdown.set()
 
@@ -339,6 +358,7 @@ async def _run_socket(
             on_stat=cast(StatFn, on_stat),
             progress=cast(ProgressFn, progress),
             shutdown=shutdown,
+            promotions=promotions,
         )
     except Exception as exc:  # surface in the UI, never 500 the socket
         events.put_nowait({"type": "error", "error": f"{type(exc).__name__}: {exc}"})
@@ -490,6 +510,20 @@ _INDEX_HTML = """<!DOCTYPE html>
   .url-row { padding: 2px 10px; white-space: nowrap; overflow: hidden;
              text-overflow: ellipsis; font-size: 12px; color: #b9c7da; }
   .url-src { color: #7fd1ff; }
+  #offscope-wrap { margin-top: 10px; border: 1px solid #3a2f1a; border-radius: 6px; }
+  #offscope-head { padding: 6px 10px; color: #cbae6b; border-bottom: 1px solid #2a2415;
+                   display: flex; justify-content: space-between; align-items: baseline;
+                   gap: 8px; }
+  #offscope-filter { background: #0b0e13; color: #d6deeb; border: 1px solid #263040;
+                     border-radius: 4px; padding: 3px 6px; font: inherit; font-size: 12px;
+                     width: 150px; }
+  #offscope { max-height: 24vh; overflow: auto; padding: 4px 0; }
+  .off-row { display: flex; align-items: center; justify-content: space-between;
+             gap: 8px; padding: 3px 10px; font-size: 12px; color: #d6c9a8; }
+  .off-host { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .off-n { color: #8a7a52; }
+  .off-row button { background: #6b4e1f; color: #fff; padding: 3px 9px; font-size: 11px; }
+  .off-row button:disabled { opacity: 0.5; }
 </style>
 </head>
 <body>
@@ -550,6 +584,14 @@ _INDEX_HTML = """<!DOCTYPE html>
         <span id="urls-count">0</span></div>
       <div id="urls"></div>
     </div>
+    <div id="offscope-wrap">
+      <div id="offscope-head">
+        <span class="k">off-scope referenced (not crawled)</span>
+        <input type="text" id="offscope-filter" placeholder="filter host…" />
+        <span id="offscope-count">0</span>
+      </div>
+      <div id="offscope"></div>
+    </div>
   </section>
   <section id="right">
     <div id="findings-wrap">
@@ -576,6 +618,25 @@ for (const [key, label] of SOURCES) {
 let ws = null, startTime = 0, findings = [], timer = null;
 let urlTotal = 0;
 const URL_CAP = 1000;
+const offscope = {};        // host -> {count, sample, promoting}
+const OFFSCOPE_HOST_CAP = 300;
+let offscopeFilter = "";
+// Common multi-label public suffixes, so the confirm names the right domain
+// for e.g. bbc.co.uk. The backend recomputes the registrable authoritatively
+// (via the public suffix list) before anything is crawled; this is display only.
+const MULTI_SUFFIX = new Set([
+  "co.uk","org.uk","ac.uk","gov.uk","me.uk","ltd.uk","plc.uk","net.uk","sch.uk",
+  "com.au","net.au","org.au","edu.au","gov.au","co.nz","org.nz","govt.nz",
+  "co.in","net.in","org.in","gen.in","firm.in","co.jp","or.jp","ne.jp","go.jp",
+  "com.br","com.cn","com.sg","com.hk","com.tr","co.za","co.kr","com.mx",
+]);
+function registrableOf(host) {
+  const labels = (host || "").split(".").filter(Boolean);
+  if (labels.length <= 2) return labels.join(".");
+  const lastTwo = labels.slice(-2).join(".");
+  if (MULTI_SUFFIX.has(lastTwo)) return labels.slice(-3).join(".");
+  return lastTwo;
+}
 
 function setStatus(text, error) {
   const s = $("status"); s.textContent = text; s.classList.toggle("error", !!error);
@@ -598,7 +659,64 @@ function resetLive() {
   $("detail").textContent = "Select a finding to see its evidence.";
   $("sources_live").innerHTML = '<span class="k">sources:</span> (waiting)';
   urlTotal = 0; $("urls").innerHTML = ""; $("urls-count").textContent = "0";
+  for (const h of Object.keys(offscope)) delete offscope[h];
+  $("offscope").innerHTML = ""; $("offscope-count").textContent = "0";
   renderFunnel({discovered: 0, candidates: 0, scanning: 0, synth: 0, unreachable: 0});
+}
+function addOffscope(fr) {
+  const host = fr.host || "";
+  if (!host) return;
+  let e = offscope[host];
+  if (!e) { e = offscope[host] = {count: 0, sample: fr.url, promoting: false}; }
+  e.count++;
+  renderOffscope();
+}
+function renderOffscope() {
+  const wrap = $("offscope");
+  let hosts = Object.keys(offscope).sort();
+  const total = hosts.length;
+  if (offscopeFilter) hosts = hosts.filter(h => h.includes(offscopeFilter));
+  const shown = hosts.slice(0, OFFSCOPE_HOST_CAP);
+  wrap.innerHTML = "";
+  for (const host of shown) {
+    const e = offscope[host];
+    const row = document.createElement("div");
+    row.className = "off-row";
+    const left = document.createElement("span");
+    left.className = "off-host";
+    const plural = e.count === 1 ? "" : "s";
+    left.innerHTML =
+      `${esc(host)} <span class="off-n">— ${e.count} URL${plural}</span>`;
+    const btn = document.createElement("button");
+    btn.textContent = e.promoting ? "promoting…" : "Promote";
+    btn.disabled = e.promoting;
+    btn.onclick = () => promote(host);
+    row.appendChild(left); row.appendChild(btn);
+    wrap.appendChild(row);
+  }
+  let base;
+  if (offscopeFilter) {
+    base = `${shown.length} of ${total} hosts (filtered)`;
+  } else if (total > shown.length) {
+    base = `showing ${shown.length} of ${total} hosts`;
+  } else {
+    base = `${total} host${total === 1 ? "" : "s"}`;
+  }
+  $("offscope-count").textContent = base;
+}
+function promote(host) {
+  const e = offscope[host];
+  if (!e || e.promoting) return;
+  const reg = registrableOf(host);
+  const ok = confirm(
+    "You are asserting you are authorized to actively test the entire domain *." +
+    reg + " and will crawl it to depth 10. Proceed?");
+  if (!ok) return;
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({action: "promote", url: e.sample}));
+    e.promoting = true;
+    renderOffscope();
+  }
 }
 function addUrl(fr) {
   urlTotal++;
@@ -681,6 +799,11 @@ function onFrame(fr) {
     $("scope").textContent = fr.config.scope ? "scope: " + fr.config.scope : "";
   }
   else if (fr.type === "url") { addUrl(fr); }
+  else if (fr.type === "offscope") { addOffscope(fr); }
+  else if (fr.type === "scope") {
+    $("scope").textContent = fr.scope ? "scope: " + fr.scope : "";
+    log("scope widened: " + fr.scope);
+  }
   else if (fr.type === "source") {
     if (fr.source) sourceCounts[fr.source] = fr.urls;
     renderSources();
@@ -727,6 +850,10 @@ $("stop").onclick = () => {
 };
 $("all").onchange = () => { if ($("all").checked) $("passive_only").checked = false; };
 $("passive_only").onchange = () => { if ($("passive_only").checked) $("all").checked = false; };
+$("offscope-filter").oninput = () => {
+  offscopeFilter = $("offscope-filter").value.trim().toLowerCase();
+  renderOffscope();
+};
 </script>
 </body>
 </html>

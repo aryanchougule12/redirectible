@@ -264,6 +264,120 @@ def test_extract_links_finds_every_form_and_skips_non_nav() -> None:
     assert not any(v.startswith(("#", "mailto:", "javascript:", "tel:")) for v in got)
 
 
+def test_extract_links_captures_every_url_form_deduped_and_ordered() -> None:
+    # Spec E1: every URL-bearing form is surfaced -- img/script src, srcset
+    # (split on commas, width/density descriptors dropped), poster, meta
+    # refresh, CSS url(), protocol-relative and absolute -- deduped keeping the
+    # first occurrence, in document order.
+    html = """
+    <img src="/i/img.png" srcset="/i/small.png 480w, https://trusted.com/i/large.png 1024w">
+    <video poster="/i/poster.jpg"></video>
+    <script src="/j/app.js"></script>
+    <meta http-equiv="refresh" content="0; url=/r/meta-redirect">
+    <div style="background: url(/c/bg.png)"></div>
+    <a href="//cdn.trusted.com/proto-rel">x</a>
+    <a href="/a/first">1</a>
+    <a href="/a/first">dup</a>
+    <a href="https://trusted.com/a/abs">abs</a>
+    """
+    links = extract_links(html)
+
+    for expected in (
+        "/i/img.png",
+        "/i/small.png",
+        "https://trusted.com/i/large.png",  # srcset second candidate, descriptor dropped
+        "/i/poster.jpg",
+        "/j/app.js",
+        "/r/meta-redirect",
+        "/c/bg.png",
+        "//cdn.trusted.com/proto-rel",
+        "/a/first",
+        "https://trusted.com/a/abs",
+    ):
+        assert expected in links, f"extract_links missed {expected}"
+
+    # No width/density descriptor leaks in from the srcset.
+    assert not any(v.endswith(("w", "x")) and " " in v for v in links)
+    assert "480w" not in links and "1024w" not in links
+
+    # Deduped, preserving first-seen order.
+    assert len(links) == len(set(links))
+    assert links.count("/a/first") == 1
+    # Document order is preserved: img before script before the anchors.
+    assert links.index("/i/img.png") < links.index("/j/app.js") < links.index("/a/first")
+    assert links.index("/a/first") < links.index("https://trusted.com/a/abs")
+
+
+async def test_crawler_surfaces_offscope_targets_and_never_fetches_them() -> None:
+    # Spec E1: an in-scope page links an off-scope host. The off-scope target is
+    # handed to on_offscope exactly once and is NEVER fetched; in-scope links are
+    # still crawled as before.
+    pages = {
+        "trusted.com/": (
+            '<a href="/in-scope">in</a>'
+            '<a href="https://evil.com/landing">out</a>'
+            '<a href="https://evil.com/landing">out-again</a>'  # same off-scope target
+        ),
+        "trusted.com/in-scope": '<a href="https://evil.com/other">out2</a>',
+    }
+    fetcher = _HostGraphFetcher(pages)
+    offscope: list[tuple[str, str]] = []
+    source = CrawlSource(
+        fetcher,
+        start_url="https://trusted.com/",
+        on_offscope=lambda target, src: offscope.append((target, src)),
+    )
+    got = [u async for u in source.urls(Scope.resolve("trusted.com"))]
+
+    # In-scope crawl proceeds as normal.
+    assert any(u.endswith("/in-scope") for u in got)
+    # Off-scope targets were surfaced, each distinct target once.
+    surfaced = {t for t, _ in offscope}
+    assert surfaced == {"https://evil.com/landing", "https://evil.com/other"}
+    assert [t for t, _ in offscope].count("https://evil.com/landing") == 1
+    # The off-scope host was never fetched.
+    fetched_hosts = {urlsplit(u).hostname for u in fetcher.seen}
+    assert "evil.com" not in fetched_hosts
+    assert "trusted.com" in fetched_hosts
+    # Off-scope URLs are never yielded as discovered candidates.
+    assert not any("evil.com" in u for u in got)
+
+
+async def test_crawler_crawls_previously_offscope_host_after_live_scope_widens() -> None:
+    # Spec E3: once the live scope is widened, a host that was off-scope before is
+    # crawled on the next pass.
+    from redirectible.engine.scope import LiveScope
+
+    pages = {
+        "trusted.com/": '<a href="https://partner.com/landing">p</a>',
+        "partner.com/landing": '<a href="/deep">d</a>',
+        "partner.com/deep": "",
+    }
+    live = LiveScope(Scope.resolve("trusted.com"))
+
+    # First pass: partner.com is off-scope, surfaced, not fetched.
+    first_fetcher = _HostGraphFetcher(pages)
+    offscope: list[str] = []
+    first = CrawlSource(
+        first_fetcher,
+        start_url="https://trusted.com/",
+        on_offscope=lambda target, src: offscope.append(target),
+    )
+    _ = [u async for u in first.urls(live)]
+    assert "https://partner.com/landing" in offscope
+    assert "partner.com" not in {urlsplit(u).hostname for u in first_fetcher.seen}
+
+    # Operator promotes partner.com; the same live scope now admits it.
+    assert live.promote("partner.com") is True
+
+    # Second pass seeded at the promoted host: it is now crawled to its depth.
+    second_fetcher = _HostGraphFetcher(pages)
+    second = CrawlSource(second_fetcher, start_url="https://partner.com/landing")
+    got = [u async for u in second.urls(live)]
+    assert any(u.endswith("/deep") for u in got)
+    assert "partner.com" in {urlsplit(u).hostname for u in second_fetcher.seen}
+
+
 async def test_crawler_follows_link_found_only_in_inline_json() -> None:
     # B's link to C exists only inside an inline <script> JSON blob, not an <a>.
     pages = {
