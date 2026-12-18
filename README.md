@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.11%20%7C%203.12-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-**A parser-differential open-redirect scanner that proves every finding out-of-band.**
+**A parser-differential open-redirect scanner with chain, browser, and independent canary verification.**
 
 `redirectible` finds open redirects by modelling *why* they exist, then confirms
 each one with an independent out-of-band signal — so what it reports has zero
@@ -107,21 +107,21 @@ _Results on a self-authored 42-endpoint ground-truth lab (25 vulnerable, 17 safe
 | False positives (confirmed on safe) | **0** |
 | Findings on any safe endpoint | **0** |
 | Precision | **100%** |
-| Confidence tiers | L4: 20 · L2: 3 · L1: 1 · L0: 1 |
+| Confidence tiers | L4: 0 · L3: 0 · L2: 23 · L1: 1 · L0: 1 |
 | Requests sent to target | 2887 |
 
 | Validator idiom | Vuln endpoints | Confirmed | Best tier |
 | --- | --- | --- | --- |
-| `(none)` | 4 | 4 | L4_OOB_PROVEN |
-| `decode_once_startswith` | 1 | 1 | L4_OOB_PROVEN |
-| `denylist_double_slash` | 1 | 1 | L4_OOB_PROVEN |
-| `denylist_scheme_and_slashes` | 1 | 1 | L4_OOB_PROVEN |
-| `denylist_scheme_separator` | 2 | 1 | L4_OOB_PROVEN |
-| `numeric_or_trusted_host` | 1 | 1 | L4_OOB_PROVEN |
-| `oauth_redirect_uri_prefix` | 1 | 1 | L4_OOB_PROVEN |
-| `regex_subdomain` | 1 | 1 | L4_OOB_PROVEN |
-| `startswith_scheme_host` | 10 | 9 | L4_OOB_PROVEN |
-| `substring_contains_host` | 1 | 1 | L4_OOB_PROVEN |
+| `(none)` | 4 | 4 | L2_CHAIN |
+| `decode_once_startswith` | 1 | 1 | L2_CHAIN |
+| `denylist_double_slash` | 1 | 1 | L2_CHAIN |
+| `denylist_scheme_and_slashes` | 1 | 1 | L2_CHAIN |
+| `denylist_scheme_separator` | 2 | 1 | L2_CHAIN |
+| `numeric_or_trusted_host` | 1 | 1 | L2_CHAIN |
+| `oauth_redirect_uri_prefix` | 1 | 1 | L2_CHAIN |
+| `regex_subdomain` | 1 | 1 | L2_CHAIN |
+| `startswith_scheme_host` | 10 | 9 | L2_CHAIN |
+| `substring_contains_host` | 1 | 1 | L2_CHAIN |
 | `urlparse_hostname_endswith` | 1 | 1 | L2_CHAIN |
 | `urlparse_netloc_endswith` | 1 | 1 | L2_CHAIN |
 <!-- BENCHMARK:END -->
@@ -166,11 +166,13 @@ Confidence is a tier, not a guess. A finding is only "confirmed" at **L2+**.
 | L3 | `BROWSER` | A real headless browser navigated to the attacker origin. |
 | L4 | `OOB_PROVEN` | **An independent canary logged this probe's one-time nonce.** |
 
-**L4 is why the false-positive rate is structurally zero.** Each L4-capable
-payload carries a unique nonce. The only way that nonce appears in the canary
-sink's log is if the redirect genuinely sent a request there — it cannot be
-faked by a reflected string or a misread header. If the canary saw the nonce,
-the redirect is real.
+**L4 is independent evidence for one specific probe.** Each L4-capable
+payload carries a unique nonce. Redirectible does not send that nonce to the
+canary itself: a real browser must follow the target's redirect, and the canary
+must record the exact nonce path. The scanner then performs only a read-only
+lookup. This does not make the overall scanner's false-positive rate
+"structurally zero"; that rate still has to be measured on a representative,
+independently labelled corpus.
 
 ## Install
 
@@ -182,9 +184,12 @@ pip install -e ".[dev]"      # dev extras include the lab/canary servers
 pipx install redirectible
 ```
 
-Python 3.11+. The L3 browser check is optional (`pip install -e ".[browser]"`
-plus `playwright install chromium`); without Chromium it degrades to a clean
-skip and findings still reach L4 via the canary.
+Python 3.11+. Browser verification is optional (`pip install -e ".[browser]"`
+plus `playwright install chromium`). Without Chromium, findings can reach L2
+through static redirect-chain resolution, but L3/L4 are not claimed. L4 requires
+Chromium to follow the redirect and an independently reachable canary service
+to record the exact nonce. The in-process `--canary local` sink is intended for
+offline tests; use a reachable `--canary https://...` service for live L4 proof.
 
 ## Quickstart (against the bundled lab)
 
@@ -220,7 +225,8 @@ cat report/findings/*/poc.md
 | `redirectible version` | Print the version. |
 
 Key `scan` options: `--param/-p` (repeatable; default = discovery),
-`--scope FILE`, `--rate` (req/s per host), `--concurrency`, `--canary local|URL`,
+`--scope FILE`, `--include-subdomains` (explicit scope opt-in), `--rate`
+(req/s per host), `--concurrency`, `--canary local|URL`,
 `--browser/--no-browser`, `--trusted-base ORIGIN`, `--include-unscored`,
 `--max-candidates`, `--authorized`, `--out`.
 
@@ -252,7 +258,8 @@ consolidated report.
 redirectible hunt example.com --sources crawl,sitemap,js --authorized
 ```
 
-Key `hunt` options: `--stdin`, `--targets-file FILE`, `--include-subdomains`, `--passive-only`,
+Key `hunt` options: `--stdin`, `--targets-file FILE`, `--include-subdomains`,
+`--browser/--no-browser`, `--passive-only`,
 `--sources`, `--max-depth`, `--max-urls`, `--render`, `--rate`, `--concurrency`,
 `--canary local|URL`, `--scope FILE`, `--max-candidates`, `--authorized`,
 `--out`, and (streaming) `--stream`, `--workers`, `--queue-size`.
