@@ -1,8 +1,9 @@
-"""Scope-locked breadth-first crawler with bounded, policy-aware discovery."""
+"""Scope-locked asynchronous crawler with a continuous bounded frontier."""
 
 from __future__ import annotations
 
 import asyncio
+from collections import deque
 from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from urllib.parse import urljoin, urlsplit, urlunsplit
@@ -18,6 +19,10 @@ _ACCEPT = "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.1"
 DEFAULT_MAX_URLS = 20000
 DEFAULT_MAX_RESPONSE_BYTES = 2_000_000
 DEFAULT_MAX_LINKS_PER_PAGE = 1000
+
+# A None link list means the URL passed authorization and is ready to be emitted;
+# a list (possibly empty) means its page expansion has completed.
+_CrawlTaskResult = tuple[str, int, bool, list[str] | None]
 
 
 def normalize_url(url: str) -> str | None:
@@ -71,12 +76,16 @@ def _allow_all_robots() -> RobotFileParser:
 
 @dataclass
 class CrawlSource:
-    """Active URL discovery by BFS, with a single scope/rate-limited fetch path.
+    """Active URL discovery by continuous, bounded breadth-first expansion.
 
-    The URL cap is reserved when an URL is enqueued, not when a later BFS level
-    is admitted. This bounds the frontier as well as the number of pages visited.
-    Static resource references are classified separately and are not followed as
-    HTML pages. Each origin gets its own cached robots policy.
+    The frontier is fed as soon as an individual page completes, rather than
+    waiting for every URL at a depth level to finish. At most ``concurrency``
+    authorization/fetch tasks are active. This keeps workers busy on sites with
+    uneven response times while preserving FIFO breadth-first discovery order.
+
+    URL budget is reserved at enqueue time. Static resource references remain
+    outside the HTML-page frontier. Each origin's robots policy is fetched once
+    and shared by concurrent candidates.
     """
 
     fetcher: Fetcher
@@ -141,20 +150,27 @@ class CrawlSource:
         return parser
 
     async def _robots_for(
-        self, url: str, cache: dict[str, RobotFileParser]
+        self,
+        url: str,
+        cache: dict[str, asyncio.Task[RobotFileParser]],
     ) -> RobotFileParser:
+        """Return one shared robots lookup task per origin.
+
+        Creating the task before the first await prevents concurrent workers
+        from issuing duplicate robots.txt requests for the same origin.
+        """
         origin = _origin(url)
-        policy = cache.get(origin)
-        if policy is None:
-            policy = await self._robots(origin)
-            cache[origin] = policy
-        return policy
+        task = cache.get(origin)
+        if task is None:
+            task = asyncio.create_task(self._robots(origin))
+            cache[origin] = task
+        return await task
 
     async def _request_allowed(
         self,
         url: str,
         scope: ScopeView,
-        robots_cache: dict[str, RobotFileParser],
+        robots_cache: dict[str, asyncio.Task[RobotFileParser]],
     ) -> bool:
         normalized = normalize_url(url)
         if normalized is None or not scope.allows(normalized):
@@ -166,7 +182,7 @@ class CrawlSource:
         self,
         url: str,
         scope: ScopeView,
-        robots_cache: dict[str, RobotFileParser],
+        robots_cache: dict[str, asyncio.Task[RobotFileParser]],
     ) -> list[str]:
         renderer = self.renderer or render_links
 
@@ -181,7 +197,10 @@ class CrawlSource:
         return links
 
     async def _page_links(
-        self, url: str, scope: ScopeView, robots_cache: dict[str, RobotFileParser]
+        self,
+        url: str,
+        scope: ScopeView,
+        robots_cache: dict[str, asyncio.Task[RobotFileParser]],
     ) -> list[str]:
         """Fetch one page and return redirect destinations or parsed page links."""
         try:
@@ -220,64 +239,103 @@ class CrawlSource:
             raw_links.extend(await self._rendered_links(url, scope, robots_cache))
         return raw_links[: self.max_links_per_page]
 
+    async def _authorize_candidate(
+        self,
+        url: str,
+        depth: int,
+        scope: ScopeView,
+        robots_cache: dict[str, asyncio.Task[RobotFileParser]],
+    ) -> _CrawlTaskResult:
+        allowed = await self._request_allowed(url, scope, robots_cache)
+        return (url, depth, allowed, None)
+
+    async def _expand_candidate(
+        self,
+        url: str,
+        depth: int,
+        scope: ScopeView,
+        robots_cache: dict[str, asyncio.Task[RobotFileParser]],
+    ) -> _CrawlTaskResult:
+        links = await self._page_links(url, scope, robots_cache)
+        return (url, depth, True, links)
+
     async def urls(self, scope: ScopeView) -> AsyncIterator[str]:
         start = self._start(scope)
         if not scope.allows(start):
             return
 
-        robots_cache: dict[str, RobotFileParser] = {}
+        robots_cache: dict[str, asyncio.Task[RobotFileParser]] = {}
         scheduled: set[str] = {start}
         offscope_seen: set[str] = set()
-        level: list[tuple[str, int]] = [(start, 0)]
+        frontier: deque[tuple[str, int]] = deque([(start, 0)])
+        active: set[asyncio.Task[_CrawlTaskResult]] = set()
 
-        while level:
-            admitted: list[tuple[str, int]] = []
-            # Robots are looked up per origin before a page is yielded or fetched.
-            for url, depth in level:
-                if not scope.allows(url):
-                    continue
-                policy = await self._robots_for(url, robots_cache)
-                if policy.can_fetch(_USER_AGENT, url):
-                    admitted.append((url, depth))
+        try:
+            while frontier or active:
+                # Keep the worker pool continuously full. New links are appended
+                # immediately when their parent finishes, not after a full BFS
+                # level barrier.
+                while frontier and len(active) < self.concurrency:
+                    url, depth = frontier.popleft()
+                    active.add(
+                        asyncio.create_task(
+                            self._authorize_candidate(url, depth, scope, robots_cache)
+                        )
+                    )
 
-            # Yield each robots-allowed in-scope page once to the downstream hunt.
-            for url, _depth in admitted:
-                yield url
+                if not active:
+                    break
 
-            fetchable = [
-                url for url, depth in admitted
-                if self.max_depth is None or depth < self.max_depth
-            ]
-            depth_of = dict(admitted)
-            next_level: list[tuple[str, int]] = []
-            queued_next: set[str] = set()
-
-            for index in range(0, len(fetchable), self.concurrency):
-                chunk = fetchable[index : index + self.concurrency]
-                results = await asyncio.gather(
-                    *(self._page_links(url, scope, robots_cache) for url in chunk)
+                done, active = await asyncio.wait(
+                    active, return_when=asyncio.FIRST_COMPLETED
                 )
-                for source_url, raw_links in zip(chunk, results, strict=True):
-                    next_depth = depth_of[source_url] + 1
+                completed = sorted(
+                    (task.result() for task in done),
+                    key=lambda result: (result[1], result[0], result[3] is not None),
+                )
+
+                for url, depth, allowed, raw_links in completed:
+                    if not allowed:
+                        continue
+
+                    if raw_links is None:
+                        # Emit after scope + robots checks, before page expansion,
+                        # so downstream streaming consumers can work immediately.
+                        yield url
+                        if self.max_depth is None or depth < self.max_depth:
+                            active.add(
+                                asyncio.create_task(
+                                    self._expand_candidate(
+                                        url, depth, scope, robots_cache
+                                    )
+                                )
+                            )
+                        continue
+
+                    next_depth = depth + 1
                     for raw in raw_links:
-                        resolved = normalize_url(urljoin(source_url, raw))
+                        resolved = normalize_url(urljoin(url, raw))
                         if resolved is None:
                             continue
                         if not scope.allows(resolved):
                             if self.on_offscope is not None and resolved not in offscope_seen:
                                 offscope_seen.add(resolved)
-                                self.on_offscope(resolved, source_url)
+                                self.on_offscope(resolved, url)
                             continue
 
-                        if resolved in scheduled or resolved in queued_next:
+                        if resolved in scheduled:
                             continue
                         # Reserve the URL budget at enqueue time so a page with a
-                        # huge link set cannot create an unbounded next-level list.
+                        # huge link set cannot create an unbounded frontier.
                         if len(scheduled) >= self.max_urls:
                             break
                         scheduled.add(resolved)
-                        queued_next.add(resolved)
-                        next_level.append((resolved, next_depth))
-                    if len(scheduled) >= self.max_urls:
-                        break
-            level = next_level
+                        frontier.append((resolved, next_depth))
+        finally:
+            # A downstream consumer may stop early (for example, scanner
+            # backpressure or cancellation). Do not leave crawler tasks running.
+            pending = list(active)
+            for task in pending:
+                task.cancel()
+            if pending:
+                await asyncio.gather(*pending, return_exceptions=True)
