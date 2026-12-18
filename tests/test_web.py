@@ -347,9 +347,8 @@ async def test_index_is_served() -> None:
     resp = await _get(create_web_app(runner=_lab_runner), "/")
     assert resp.status_code == 200
     assert "redirectible" in resp.text
-    assert "WebSocket" in resp.text  # the live client is wired into the page
     assert '<script src="/dashboard.js" defer></script>' in resp.text
-    assert "<script>\\n" not in resp.text
+    assert "<script>" not in resp.text
 
 
 async def test_dashboard_javascript_is_served_as_same_origin_asset() -> None:
