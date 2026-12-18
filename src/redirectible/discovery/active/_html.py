@@ -1,113 +1,264 @@
-"""Tiny, dependency-free extractors for links and script srcs in HTML.
+"""HTML and inline-data URL extraction for active discovery.
 
-Regex-based on purpose: the crawler needs candidate URLs to enqueue (in scope)
-or surface (off scope), not a full DOM. Values are returned raw (still relative,
-still percent-encoded); the caller resolves and scope-filters, so the scope gate
-is the safety net for anything speculative this pulls out.
-
-**Exhaustive on purpose.** Real pages reference URLs in many shapes, and the
-dashboard's two-column view wants *every* one: in-scope URLs to crawl and every
-off-scope URL to list (trackers, CDNs, third-party widgets). So beyond the
-classic ``href``/``action`` this reads ``src`` (any element), ``srcset`` (each
-candidate, descriptors dropped), ``poster``, URL-bearing ``data-*`` attributes,
-``<meta http-equiv=refresh ... url=...>``, CSS ``url(...)`` in ``style=`` and
-inline ``<style>``, and absolute / protocol-relative (``//host/…``) /
-root-relative (``/path``) URLs inside inline ``<script>`` and JSON/text. The
-downstream scope filter decides which are crawled and which are only surfaced.
+HTML is parsed with the standard-library HTMLParser rather than applying
+attribute regexes to the whole document. Navigation candidates and resource
+references are kept separate so images, stylesheets and scripts do not consume
+the page-crawl budget. extract_links() remains the compatibility union.
 """
-
 from __future__ import annotations
 
+import json
 import re
+from collections.abc import Iterator
+from html.parser import HTMLParser
 
-# href="..." / action="..." / poster="..." (quoted), any element.
-_ATTR_LINK = re.compile(
-    r"(?:href|action|poster)\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE
-)
-# src="..." on any element (iframe/frame/img/script/audio/video/source/track/…).
-_ANY_SRC = re.compile(r"\ssrc\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE)
-# srcset="a.jpg 1x, b.jpg 2x": a comma list of "url [descriptor]" candidates.
-_SRCSET = re.compile(r"\ssrcset\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE)
-# Any data-* attribute value (filtered to URL-shaped values below), used by JS nav.
-_DATA_ATTR = re.compile(r"\bdata-[a-z0-9-]+\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE)
-# <meta http-equiv="refresh" content="3; url=...">: the redirect target.
-_META_REFRESH = re.compile(
-    r"<meta[^>]*?http-equiv\s*=\s*['\"]refresh['\"][^>]*?"
-    r"content\s*=\s*['\"][^'\"]*?url\s*=\s*([^'\"]+)['\"]",
+# CSS url(...) references, quoted or unquoted.
+_CSS_URL = re.compile(r"url\(\s*['\"]?([^'\")]+?)['\"]?\s*\)", re.IGNORECASE)
+# URL-shaped string literals in inline script / JSON data.
+_INLINE_URL = re.compile(
+    r"""['"\x60](https?://[^'"\x60\s<>]+|//[^'"\x60\s<>]+|/[A-Za-z0-9_][^'"\x60\s<>]*)['"\x60]""",
     re.IGNORECASE,
 )
-# CSS url(...) in style="" and inline <style>, quoted or bare.
-_CSS_URL = re.compile(r"url\(\s*['\"]?([^'\")]+?)['\"]?\s*\)", re.IGNORECASE)
-# Any absolute http(s) URL anywhere (including inside inline <script>/JSON).
-_ABS_URL = re.compile(r"https?://[^\s'\"<>()]+", re.IGNORECASE)
-# Quoted protocol-relative URL ("//host/path"): common in script/JSON. Quoted
-# only, so a "// comment" in script is never mistaken for one.
-_PROTO_REL = re.compile(r"['\"](//[A-Za-z0-9.-]+/[^'\"\s<>]*)['\"]")
-# Root-relative paths inside quotes (inline JSON/JS): "/foo/bar". Conservative --
-# must start with '/' then an alnum/underscore -- so "//", "/" and "/ " are skipped.
-_ROOT_REL = re.compile(r"['\"](/[A-Za-z0-9_][^'\"\s<>]*)['\"]")
-
-# <script ... src="...">
-_SCRIPT_SRC = re.compile(r"<script[^>]*?\ssrc\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE)
-
-# Trailing punctuation an unquoted absolute URL in prose tends to pick up.
+# A meta refresh content value may contain a quoted or unquoted URL.
+_META_REFRESH_URL = re.compile(r"url\s*=\s*(.*?)\s*$", re.IGNORECASE)
+_ABSOLUTE_TEXT_URL = re.compile(r"https?://[^\s'\"<>()]+", re.IGNORECASE)
 _URL_TRAILING = ".,;:!?"
 
 
-def _clean(values: list[str]) -> list[str]:
+def _clean(values: Iterator[str] | list[str]) -> list[str]:
     out: list[str] = []
     seen: set[str] = set()
     for value in values:
-        v = value.strip()
-        # Skip in-page and non-navigational schemes.
-        if not v or v.startswith(("#", "mailto:", "tel:", "javascript:", "data:")):
+        candidate = value.strip()
+        if not candidate:
             continue
-        if v not in seen:
-            seen.add(v)
-            out.append(v)
+        lowered = candidate.lower()
+        if lowered.startswith(("#", "mailto:", "tel:", "javascript:", "data:", "vbscript:")):
+            continue
+        if candidate not in seen:
+            seen.add(candidate)
+            out.append(candidate)
     return out
 
 
-def _is_url_shaped(value: str) -> bool:
-    """True for a ``data-*`` value worth treating as a URL.
-
-    Keeps absolute (``http(s)://``), protocol-relative (``//host``) and
-    root-relative (``/path``) values; drops plain data like ``data-count="5"``.
-    """
-    v = value.strip()
-    return v.startswith(("/", "http://", "https://")) or "://" in v
+def _url_shaped(value: str) -> bool:
+    candidate = value.strip().lower()
+    return candidate.startswith(("/", "http://", "https://")) or "://" in candidate
 
 
-def extract_links(html: str) -> list[str]:
-    """Every candidate URL referenced in *html*, in document order, de-duplicated.
-
-    Reads ``href``/``action``/``poster``, any ``src``, ``srcset`` candidates,
-    URL-bearing ``data-*`` attributes, ``<meta refresh>`` targets, CSS
-    ``url(...)``, every absolute ``http(s)`` URL (scripts included), and quoted
-    protocol-relative and root-relative paths. Matches are ordered by position
-    so document order is preserved across the several patterns; the caller
-    resolves and scope-filters each value (in-scope ones are crawled, off-scope
-    ones surfaced but never fetched).
-    """
-    found: list[tuple[int, str]] = []
-    for pattern in (_ATTR_LINK, _ANY_SRC, _META_REFRESH, _CSS_URL, _PROTO_REL, _ROOT_REL):
-        for m in pattern.finditer(html):
-            found.append((m.start(1), m.group(1)))
-    for m in _DATA_ATTR.finditer(html):
-        if _is_url_shaped(m.group(1)):
-            found.append((m.start(1), m.group(1)))
-    for m in _SRCSET.finditer(html):
-        # Each comma-separated candidate is "url [descriptor]"; take the url.
-        for candidate in m.group(1).split(","):
-            token = candidate.strip().split()
-            if token:
-                found.append((m.start(1), token[0]))
-    for m in _ABS_URL.finditer(html):
-        found.append((m.start(), m.group(0).rstrip(_URL_TRAILING)))
-    found.sort(key=lambda pair: pair[0])
-    return _clean([value for _, value in found])
+def _srcset_urls(value: str) -> list[str]:
+    """Return URL tokens from a srcset attribute, dropping width/density hints."""
+    out: list[str] = []
+    for item in value.split(","):
+        fields = item.strip().split()
+        if fields:
+            out.append(fields[0])
+    return out
 
 
-def extract_script_srcs(html: str) -> list[str]:
-    """``<script src>`` values, in document order, de-duplicated."""
-    return _clean(_SCRIPT_SRC.findall(html))
+def _css_urls(value: str) -> list[str]:
+    return [match.group(1).strip() for match in _CSS_URL.finditer(value)]
+
+
+def extract_inline_urls(text: str, max_urls: int = 1000) -> list[str]:
+    """Extract a bounded set of URL-shaped quoted literals from inline JS/JSON."""
+    found: list[str] = []
+    for match in _INLINE_URL.finditer(text):
+        found.append(match.group(1))
+        if len(found) >= max_urls:
+            break
+    return _clean(found)
+
+
+def extract_json_links(text: str, max_links: int = 1000) -> list[str]:
+    """Extract URL-shaped JSON strings, bounded to avoid untrusted fan-out."""
+    try:
+        document: object = json.loads(text)
+    except (json.JSONDecodeError, RecursionError):
+        return []
+
+    found: list[str] = []
+    visited_nodes = 0
+    max_nodes = max_links * 20
+
+    def visit(value: object) -> None:
+        nonlocal visited_nodes
+        visited_nodes += 1
+        if len(found) >= max_links or visited_nodes > max_nodes:
+            return
+        if isinstance(value, str):
+            if _url_shaped(value):
+                found.append(value)
+        elif isinstance(value, dict):
+            for child in value.values():
+                if len(found) >= max_links:
+                    break
+                visit(child)
+        elif isinstance(value, list):
+            for child in value:
+                if len(found) >= max_links:
+                    break
+                visit(child)
+
+    try:
+        visit(document)
+    except RecursionError:
+        return _clean(found)
+    return _clean(found)
+
+
+class _HTMLReferences(HTMLParser):
+    """Collect navigational links and resource references in document order."""
+
+    def __init__(self, max_links: int = 5000) -> None:
+        super().__init__(convert_charrefs=True)
+        self.max_links = max_links
+        self.navigation: list[str] = []
+        self.resources: list[str] = []
+        self.all: list[str] = []
+        self.script_srcs: list[str] = []
+        self._inline_kind: str | None = None
+        self._inline_chunks: list[str] = []
+
+    def _add(self, value: str | None, *, navigation: bool = False, resource: bool = False) -> None:
+        if not value:
+            return
+        if navigation and len(self.navigation) >= self.max_links:
+            return
+        if resource and len(self.resources) >= self.max_links:
+            return
+        if len(self.all) >= self.max_links * 2:
+            return
+        candidate = value.strip()
+        if not candidate:
+            return
+        self.all.append(candidate)
+        if navigation:
+            self.navigation.append(candidate)
+        if resource:
+            self.resources.append(candidate)
+
+    def _flush_inline(self) -> None:
+        if not self._inline_kind:
+            return
+        body = "".join(self._inline_chunks)
+        if self._inline_kind == "script":
+            for value in extract_inline_urls(body, max_urls=self.max_links):
+                self._add(value, navigation=True)
+        elif self._inline_kind == "style":
+            for value in _css_urls(body):
+                self._add(value, resource=True)
+        self._inline_kind = None
+        self._inline_chunks = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = {name.lower(): value for name, value in attrs if name}
+        tag = tag.lower()
+        href = values.get("href")
+        action = values.get("action")
+        src = values.get("src")
+
+        if tag in {"a", "area"}:
+            self._add(href, navigation=True)
+        elif tag == "form":
+            self._add(action, navigation=True)
+        elif tag in {"iframe", "frame"}:
+            self._add(src, navigation=True)
+        elif tag == "link" and href:
+            rel = set((values.get("rel") or "").lower().split())
+            if rel.intersection({"next", "prev"}):
+                self._add(href, navigation=True)
+            elif rel.intersection({"stylesheet", "preload", "prefetch", "icon", "manifest"}):
+                self._add(href, resource=True)
+
+        # External scripts are resources, not HTML pages. JS mining consumes them.
+        if tag == "script":
+            self._add(src, resource=True)
+            if src:
+                if len(self.script_srcs) < self.max_links:
+                    self.script_srcs.append(src.strip())
+            else:
+                self._inline_kind = "script"
+                self._inline_chunks = []
+
+        # Static media and stylesheet references must not enter the page BFS.
+        if tag in {"img", "source", "video", "audio", "track", "embed", "object"}:
+            self._add(src, resource=True)
+        if tag in {"video", "img"}:
+            self._add(values.get("poster"), resource=True)
+        srcset = values.get("srcset")
+        if srcset:
+            for value in _srcset_urls(srcset):
+                self._add(value, resource=True)
+
+        # Inline event handlers often contain a literal JavaScript navigation.
+        for attr_name, attr_value in attrs:
+            if attr_name.lower().startswith("on") and attr_value:
+                for literal in extract_inline_urls(attr_value, max_urls=self.max_links):
+                    self._add(literal, navigation=True)
+
+        # Common application-specific navigation hints.
+        for name in ("data-href", "data-url", "data-link", "data-redirect", "data-target"):
+            attribute_value = values.get(name)
+            if attribute_value and _url_shaped(attribute_value):
+                self._add(attribute_value, navigation=True)
+
+        if tag == "meta" and (values.get("http-equiv") or "").strip().lower() == "refresh":
+            match = _META_REFRESH_URL.search(values.get("content") or "")
+            if match:
+                self._add(match.group(1).strip().strip("'\""), navigation=True)
+
+        # Inline style attributes are resource references, not crawl pages.
+        style = values.get("style")
+        if style:
+            for value in _css_urls(style):
+                self._add(value, resource=True)
+
+        if tag == "style":
+            self._inline_kind = "style"
+            self._inline_chunks = []
+
+    def handle_startendtag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        self.handle_starttag(tag, attrs)
+        self.handle_endtag(tag)
+
+    def handle_data(self, data: str) -> None:
+        if self._inline_kind is not None:
+            self._inline_chunks.append(data)
+        else:
+            # Preserve the legacy ability to notice absolute URLs in visible text.
+            for match in _ABSOLUTE_TEXT_URL.finditer(data):
+                value = match.group(0).rstrip(_URL_TRAILING)
+                self._add(value, navigation=True)
+
+    def handle_endtag(self, tag: str) -> None:
+        if self._inline_kind == tag.lower():
+            self._flush_inline()
+
+
+def _parse(html: str, max_links: int = 5000) -> _HTMLReferences:
+    parser = _HTMLReferences(max_links=max_links)
+    parser.feed(html)
+    parser.close()
+    parser._flush_inline()
+    return parser
+
+
+def extract_navigation_links(html: str, max_links: int = 1000) -> list[str]:
+    """Return only links appropriate for page navigation / BFS crawling."""
+    return _clean(_parse(html, max_links=max_links).navigation)
+
+
+def extract_resource_links(html: str, max_links: int = 5000) -> list[str]:
+    """Return static resources such as scripts, images, stylesheets and media."""
+    return _clean(_parse(html, max_links=max_links).resources)
+
+
+def extract_links(html: str, max_links: int = 5000) -> list[str]:
+    """Return navigation and resource URL references (bounded per category)."""
+    return _clean(_parse(html, max_links=max_links).all)
+
+
+def extract_script_srcs(html: str, max_links: int = 1000) -> list[str]:
+    """Return external script src values in document order, de-duplicated."""
+    return _clean(_parse(html, max_links=max_links).script_srcs)

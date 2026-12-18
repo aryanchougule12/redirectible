@@ -256,6 +256,35 @@ consolidated report.
   `RelayState`, `/login`, `/oauth`, …) to the top, and collapses near-duplicate
   templates (`?next=1/2/3` → one; `/u/1/redir`, `/u/2/redir` → one).
 
+### Active crawler behaviour
+
+The `crawl` source uses breadth-first search (BFS): it admits one depth level,
+yields each page once, fetches that level in bounded concurrent batches, and
+builds the next level from the extracted navigation links. URL identity drops
+fragments and normalizes scheme/host casing and default ports; meaningful query
+strings are preserved. The URL budget is reserved when a URL is queued, which
+also bounds the next frontier.
+
+- HTML is parsed with Python's `HTMLParser`. Navigation links and form actions
+  are crawled; static assets (images, stylesheets, media and script files) do not
+  consume the page-crawl budget. Inline JS/JSON URL literals are treated as
+  navigation hints, and the separate `js` source mines external scripts.
+- HTTP 3xx `Location` destinations are discovered explicitly. They are resolved
+  relative to the source URL and scope-checked before they can enter the queue;
+  off-scope redirect destinations are never fetched.
+- Robots policies are cached per origin (scheme, host and port). A missing
+  robots file (404/410) permits crawling; 401/403 denies all paths; network
+  errors and other unsuccessful responses fail closed for that origin. Requests
+  use the `redirectible/0.1` User-Agent.
+- When `--render` is enabled, Playwright applies the same scope check to every
+  browser-context request, including redirects and subresources. If Chromium is
+  unavailable, rendering degrades to static HTML discovery.
+- The defaults are `--max-depth 10`, `--max-urls 20000`,
+  `--max-page-bytes 2000000`, and `--max-links-per-page 1000`. Oversized
+  response bodies are skipped for parsing, and link extraction is capped per
+  page. The body-size cap is applied after the HTTP fetch has completed.
+
+
 ```bash
 # against the bundled lab (served on trusted.com via the in-process fetcher):
 redirectible hunt example.com --sources crawl,sitemap,js --authorized
@@ -263,7 +292,8 @@ redirectible hunt example.com --sources crawl,sitemap,js --authorized
 
 Key `hunt` options: `--stdin`, `--targets-file FILE`, `--include-subdomains`,
 `--browser/--no-browser`, `--passive-only`,
-`--sources`, `--max-depth`, `--max-urls`, `--render`, `--rate`, `--concurrency`,
+`--sources`, `--max-depth`, `--max-urls`, `--max-page-bytes`,
+`--max-links-per-page`, `--render`, `--rate`, `--concurrency`,
 `--canary local|URL`, `--scope FILE`, `--max-candidates`, `--authorized`,
 `--out`, and (streaming) `--stream`, `--workers`, `--queue-size`.
 

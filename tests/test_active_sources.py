@@ -10,8 +10,9 @@ from __future__ import annotations
 import asyncio
 import time
 import urllib.parse
-from collections.abc import Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
@@ -30,7 +31,7 @@ from redirectible.discovery.active.sitemap import _parse_sitemap
 from redirectible.engine.browser_verify import playwright_available
 from redirectible.engine.concurrency import HostRateLimiter, RateLimitedFetcher
 from redirectible.engine.probe import AsgiFetcher, Fetcher
-from redirectible.engine.scope import Scope
+from redirectible.engine.scope import Scope, ScopeView
 from redirectible.lab.app import SPA_RENDERED_LINK, create_app
 
 
@@ -429,7 +430,9 @@ async def test_crawler_exact_host_does_not_follow_subdomain() -> None:
 async def test_crawler_render_finds_js_injected_links() -> None:
     # /pages/spa builds its one link in script: the static extractor sees none,
     # but a rendering crawler surfaces it (fake renderer, offline).
-    async def fake_render(url: str) -> list[str] | None:
+    async def fake_render(
+        url: str, _scope: ScopeView, _policy: Callable[[str], Awaitable[bool]]
+    ) -> list[str] | None:
         return [SPA_RENDERED_LINK] if url.endswith("/pages/spa") else []
 
     static = _lab_fetcher()
@@ -446,7 +449,9 @@ async def test_crawler_render_finds_js_injected_links() -> None:
 async def test_crawler_render_degrades_cleanly_without_browser() -> None:
     # A renderer that reports no browser (None): the crawl falls back to static,
     # flags the degrade, and never crashes.
-    async def no_browser(url: str) -> list[str] | None:
+    async def no_browser(
+        url: str, _scope: ScopeView, _policy: Callable[[str], Awaitable[bool]]
+    ) -> list[str] | None:
         return None
 
     fetcher = _lab_fetcher()
@@ -640,3 +645,438 @@ def test_active_registry_keys_match_cli_tokens() -> None:
     fetcher = _lab_fetcher()
     for key, factory in ACTIVE_SOURCES.items():
         assert factory(fetcher).key == key
+
+
+# --- crawler hardening regressions -----------------------------------------
+
+
+def test_html_parser_handles_unquoted_attributes_and_separates_resources() -> None:
+    from redirectible.discovery.active._html import (
+        extract_navigation_links,
+        extract_resource_links,
+    )
+
+    html = """
+    <a href=/login?next=/home&amp;mode=1 onclick="location.href='/event-target'">Login</a>
+    <form action=/auth/submit><input></form>
+    <p>More information: https://parser.test/text-link</p>
+    <img src=/assets/logo.png>
+    <script src=/assets/app.js></script>
+    <link rel=stylesheet href=/assets/site.css>
+    <div data-redirect=/oauth/start></div>
+    """
+    navigation = extract_navigation_links(html)
+    resources = extract_resource_links(html)
+
+    assert "/login?next=/home&mode=1" in navigation
+    assert "/auth/submit" in navigation
+    assert "/oauth/start" in navigation
+    assert "/event-target" in navigation
+    assert "https://parser.test/text-link" in navigation
+    assert "/assets/logo.png" in resources
+    assert "/assets/app.js" in resources
+    assert "/assets/site.css" in resources
+    assert "/assets/logo.png" not in navigation
+    assert "/assets/app.js" not in navigation
+
+
+def test_normalize_url_canonicalizes_identity_but_preserves_query() -> None:
+    from redirectible.discovery.active.crawler import normalize_url
+
+    first = normalize_url("HTTPS://EXAMPLE.COM:443/login#top")
+    second = normalize_url("https://example.com/login")
+    assert first == second == "https://example.com/login"
+    assert normalize_url("https://example.com:8443/a?x=1&x=2#frag") == (
+        "https://example.com:8443/a?x=1&x=2"
+    )
+    assert normalize_url("https://user:pass@example.com/") is None
+    assert normalize_url("file:///etc/passwd") is None
+    assert normalize_url("https://") is None
+
+
+async def test_crawler_discovers_in_scope_redirect_location_without_following_offscope() -> None:
+    class RedirectFetcher:
+        def __init__(self) -> None:
+            self.seen: list[str] = []
+            self.headers: list[Mapping[str, str] | None] = []
+
+        async def fetch(
+            self,
+            url: str,
+            headers: Mapping[str, str] | None = None,
+            *,
+            method: str = "GET",
+            body: bytes | None = None,
+        ) -> ProbeResponse:
+            self.seen.append(url)
+            self.headers.append(headers)
+            if url.endswith("/robots.txt"):
+                return ProbeResponse(status_code=200, headers={}, text="")
+            if url.endswith("/start"):
+                return ProbeResponse(
+                    status_code=302,
+                    headers={"location": "/login?next=/dashboard"},
+                    text="",
+                )
+            if "/login" in url:
+                return ProbeResponse(
+                    status_code=200,
+                    headers={"content-type": "text/html"},
+                    text="<html></html>",
+                )
+            return ProbeResponse(status_code=200, headers={}, text="")
+
+    fetcher = RedirectFetcher()
+    source = CrawlSource(fetcher, start_url="https://redirect.test/start")
+    got = [url async for url in source.urls(Scope.resolve("redirect.test"))]
+
+    assert got == [
+        "https://redirect.test/start",
+        "https://redirect.test/login?next=/dashboard",
+    ]
+    assert all(
+        headers is not None and headers.get("User-Agent", "").startswith("redirectible/")
+        for headers in fetcher.headers
+    )
+
+
+async def test_crawler_never_follows_an_offscope_redirect_location() -> None:
+    class OffscopeRedirectFetcher:
+        def __init__(self) -> None:
+            self.seen: list[str] = []
+
+        async def fetch(
+            self,
+            url: str,
+            headers: Mapping[str, str] | None = None,
+            *,
+            method: str = "GET",
+            body: bytes | None = None,
+        ) -> ProbeResponse:
+            self.seen.append(url)
+            if url.endswith("/start"):
+                return ProbeResponse(
+                    status_code=302,
+                    headers={"location": "https://outside.test/landing"},
+                    text="",
+                )
+            return ProbeResponse(status_code=200, headers={}, text="")
+
+    fetcher = OffscopeRedirectFetcher()
+    offscope: list[str] = []
+    source = CrawlSource(
+        fetcher,
+        start_url="https://inside.test/start",
+        on_offscope=lambda target, _source: offscope.append(target),
+    )
+    got = [url async for url in source.urls(Scope.resolve("inside.test"))]
+
+    assert got == ["https://inside.test/start"]
+    assert offscope == ["https://outside.test/landing"]
+    assert not any("outside.test" in url for url in fetcher.seen)
+
+
+async def test_crawler_uses_separate_robots_policy_for_each_origin() -> None:
+    class PerOriginRobotsFetcher:
+        def __init__(self) -> None:
+            self.seen: list[str] = []
+
+        async def fetch(
+            self,
+            url: str,
+            headers: Mapping[str, str] | None = None,
+            *,
+            method: str = "GET",
+            body: bytes | None = None,
+        ) -> ProbeResponse:
+            self.seen.append(url)
+            parts = urlsplit(url)
+            if parts.path == "/robots.txt" and parts.hostname == "api.example.com":
+                return ProbeResponse(
+                    status_code=200,
+                    headers={},
+                    text="User-agent: redirectible\nDisallow: /\n",
+                )
+            if parts.path == "/robots.txt":
+                return ProbeResponse(status_code=200, headers={}, text="")
+            if parts.hostname == "example.com":
+                return ProbeResponse(
+                    status_code=200,
+                    headers={"content-type": "text/html"},
+                    text=(
+                        '<a href="https://api.example.com/private">private</a>'
+                    ),
+                )
+            return ProbeResponse(
+                status_code=200,
+                headers={"content-type": "text/html"},
+                text="<html></html>",
+            )
+
+    fetcher = PerOriginRobotsFetcher()
+    scope = Scope.resolve("example.com", include_subdomains=True)
+    source = CrawlSource(fetcher, start_url="https://example.com/")
+    got = [url async for url in source.urls(scope)]
+
+    assert "https://example.com/" in got
+    assert "https://api.example.com/private" not in got
+    assert "https://api.example.com/robots.txt" in fetcher.seen
+    assert "https://api.example.com/private" not in fetcher.seen
+
+
+async def test_crawler_fails_closed_when_robots_fetch_has_transport_error() -> None:
+    class BrokenRobotsFetcher:
+        def __init__(self) -> None:
+            self.seen: list[str] = []
+
+        async def fetch(
+            self,
+            url: str,
+            headers: Mapping[str, str] | None = None,
+            *,
+            method: str = "GET",
+            body: bytes | None = None,
+        ) -> ProbeResponse:
+            self.seen.append(url)
+            if url.endswith("/robots.txt"):
+                from redirectible.engine.probe import TransportProbeError
+
+                raise TransportProbeError("robots unavailable")
+            return ProbeResponse(status_code=200, headers={}, text="<a href='/x'>x</a>")
+
+    fetcher = BrokenRobotsFetcher()
+    source = CrawlSource(fetcher, start_url="https://robots-error.test/")
+    got = [url async for url in source.urls(Scope.resolve("robots-error.test"))]
+
+    assert got == []
+    assert fetcher.seen == ["https://robots-error.test/robots.txt"]
+
+
+async def test_crawler_ignores_non_html_error_and_binary_responses() -> None:
+    class TypedFetcher:
+        async def fetch(
+            self,
+            url: str,
+            headers: Mapping[str, str] | None = None,
+            *,
+            method: str = "GET",
+            body: bytes | None = None,
+        ) -> ProbeResponse:
+            if url.endswith("/robots.txt"):
+                return ProbeResponse(status_code=200, headers={}, text="")
+            if url.endswith("/"):
+                return ProbeResponse(
+                    status_code=200,
+                    headers={"content-type": "image/png"},
+                    text='<a href="/should-not-crawl">x</a>',
+                )
+            return ProbeResponse(
+                status_code=404,
+                headers={"content-type": "text/html"},
+                text='<a href="/also-no">x</a>',
+            )
+
+    source = CrawlSource(TypedFetcher(), start_url="https://typed.test/")
+    got = [url async for url in source.urls(Scope.resolve("typed.test"))]
+    assert got == ["https://typed.test/"]
+
+
+async def test_crawler_caps_frontier_when_page_has_many_links() -> None:
+    pages = {
+        "/": "".join(f'<a href="/p{i}">p</a>' for i in range(1000)),
+    }
+    fetcher = _GraphFetcher(pages)
+    source = CrawlSource(fetcher, max_urls=4, start_url="https://bounded.test/")
+    got = [url async for url in source.urls(Scope.resolve("bounded.test"))]
+    assert len(got) == 4
+    assert len({url for url in got}) == 4
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        ({"concurrency": 0}, "concurrency"),
+        ({"max_urls": 0}, "max_urls"),
+        ({"max_depth": -1}, "max_depth"),
+        ({"max_response_bytes": 0}, "max_response_bytes"),
+        ({"max_links_per_page": 0}, "max_links_per_page"),
+    ],
+)
+def test_crawler_rejects_invalid_resource_limits(kwargs: dict[str, Any], message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        CrawlSource(_GraphFetcher({}), **kwargs)
+
+
+async def test_crawler_normalized_fragments_and_hosts_are_fetched_once() -> None:
+    pages = {
+        "/": (
+            '<a href="/login#top">one</a>'
+            '<a href="https://NORM.test/login">two</a>'
+            '<a href="/login#bottom">three</a>'
+        ),
+        "/login": "<html></html>",
+    }
+    fetcher = _GraphFetcher(pages)
+    source = CrawlSource(fetcher, start_url="https://norm.test/")
+    got = [url async for url in source.urls(Scope.resolve("norm.test"))]
+
+    assert got == ["https://norm.test/", "https://norm.test/login"]
+    assert sum(1 for url in fetcher.seen if url.endswith("/login")) == 1
+
+
+async def test_crawler_does_not_enqueue_static_assets_as_pages() -> None:
+    pages = {
+        "/": (
+            '<a href="/login">login</a>'
+            '<script src="/assets/app.js"></script>'
+            '<img src="/assets/logo.png">'
+            '<link rel="stylesheet" href="/assets/site.css">'
+        ),
+        "/login": "<html></html>",
+    }
+    fetcher = _GraphFetcher(pages)
+    source = CrawlSource(fetcher, start_url="https://assets.test/")
+    got = [url async for url in source.urls(Scope.resolve("assets.test"))]
+
+    assert got == ["https://assets.test/", "https://assets.test/login"]
+    assert not any("/assets/" in url for url in fetcher.seen)
+
+
+async def test_crawler_extracts_json_response_url_values() -> None:
+    class JsonFetcher:
+        async def fetch(
+            self,
+            url: str,
+            headers: Mapping[str, str] | None = None,
+            *,
+            method: str = "GET",
+            body: bytes | None = None,
+        ) -> ProbeResponse:
+            if url.endswith("/robots.txt"):
+                return ProbeResponse(status_code=200, headers={}, text="")
+            if url.endswith("/"):
+                return ProbeResponse(
+                    status_code=200,
+                    headers={"content-type": "application/json"},
+                    text='{"next":"/account","external":"https://json.test/profile"}',
+                )
+            return ProbeResponse(
+                status_code=200,
+                headers={"content-type": "text/html"},
+                text="<html></html>",
+            )
+
+    source = CrawlSource(JsonFetcher(), start_url="https://json.test/")
+    got = [url async for url in source.urls(Scope.resolve("json.test"))]
+    assert "https://json.test/account" in got
+    assert "https://json.test/profile" in got
+
+
+@pytest.mark.parametrize(
+    ("robots_status", "expected_pages"),
+    [(404, True), (410, True), (403, False), (503, False)],
+)
+async def test_crawler_robots_status_policy(
+    robots_status: int, expected_pages: bool
+) -> None:
+    class RobotsStatusFetcher:
+        def __init__(self) -> None:
+            self.page_fetched = False
+
+        async def fetch(
+            self,
+            url: str,
+            headers: Mapping[str, str] | None = None,
+            *,
+            method: str = "GET",
+            body: bytes | None = None,
+        ) -> ProbeResponse:
+            if url.endswith("/robots.txt"):
+                return ProbeResponse(status_code=robots_status, headers={}, text="")
+            self.page_fetched = True
+            return ProbeResponse(
+                status_code=200,
+                headers={"content-type": "text/html"},
+                text="<html></html>",
+            )
+
+    fetcher = RobotsStatusFetcher()
+    source = CrawlSource(fetcher, start_url="https://robots-policy.test/")
+    got = [url async for url in source.urls(Scope.resolve("robots-policy.test"))]
+
+    assert bool(got) is expected_pages
+    assert fetcher.page_fetched is expected_pages
+
+
+async def test_crawler_skips_oversized_page_body() -> None:
+    class OversizedFetcher:
+        async def fetch(
+            self,
+            url: str,
+            headers: Mapping[str, str] | None = None,
+            *,
+            method: str = "GET",
+            body: bytes | None = None,
+        ) -> ProbeResponse:
+            if url.endswith("/robots.txt"):
+                return ProbeResponse(status_code=200, headers={}, text="")
+            return ProbeResponse(
+                status_code=200,
+                headers={"content-type": "text/html"},
+                text='<a href="/must-not-parse">x</a>' + (" " * 100),
+            )
+
+    source = CrawlSource(
+        OversizedFetcher(),
+        start_url="https://large.test/",
+        max_response_bytes=32,
+    )
+    got = [url async for url in source.urls(Scope.resolve("large.test"))]
+    assert got == ["https://large.test/"]
+
+
+async def test_render_request_policy_checks_scope_and_robots_rules() -> None:
+    class RenderPolicyFetcher:
+        async def fetch(
+            self,
+            url: str,
+            headers: Mapping[str, str] | None = None,
+            *,
+            method: str = "GET",
+            body: bytes | None = None,
+        ) -> ProbeResponse:
+            if url.endswith("/robots.txt"):
+                return ProbeResponse(
+                    status_code=200,
+                    headers={},
+                    text="User-agent: redirectible\nDisallow: /blocked\n",
+                )
+            return ProbeResponse(
+                status_code=200,
+                headers={"content-type": "text/html"},
+                text="<html></html>",
+            )
+
+    decisions: dict[str, bool] = {}
+
+    async def fake_renderer(
+        url: str,
+        scope: ScopeView,
+        request_policy: Callable[[str], Awaitable[bool]],
+    ) -> list[str]:
+        decisions["allowed"] = await request_policy("https://render-policy.test/allowed.js")
+        decisions["robots_blocked"] = await request_policy(
+            "https://render-policy.test/blocked.js"
+        )
+        decisions["offscope"] = await request_policy("https://outside.test/script.js")
+        return []
+
+    source = CrawlSource(
+        RenderPolicyFetcher(),
+        start_url="https://render-policy.test/",
+        render=True,
+        renderer=fake_renderer,
+    )
+    _ = [url async for url in source.urls(Scope.resolve("render-policy.test"))]
+
+    assert decisions == {"allowed": True, "robots_blocked": False, "offscope": False}

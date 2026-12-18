@@ -515,3 +515,38 @@ def test_hunt_targets_file_missing_is_rejected(
         ],
     )
     assert res.exit_code != 0
+
+
+def test_hunt_exposes_crawler_page_and_link_limits(
+    runner: CliRunner,
+    lab_target: _CountingTarget,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import redirectible.discovery.active as active
+
+    real = active.CrawlSource
+    captured: list[dict[str, Any]] = []
+
+    def spy(*args: Any, **kwargs: Any) -> Any:
+        captured.append(kwargs)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(active, "CrawlSource", spy)
+    res = runner.invoke(
+        cli.app,
+        [
+            "hunt", "trusted.com",
+            "--sources", "crawl",
+            "--authorized",
+            "--rate", "0",
+            "--max-page-bytes", "12345",
+            "--max-links-per-page", "77",
+            "--out", str(tmp_path / "limits"),
+        ],
+    )
+
+    assert res.exit_code == 0, res.stdout
+    assert len(captured) == 1
+    assert captured[0]["max_response_bytes"] == 12345
+    assert captured[0]["max_links_per_page"] == 77
