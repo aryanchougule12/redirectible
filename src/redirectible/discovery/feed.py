@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from ..engine.scope import Scope
+from ..engine.scope import ScopeView
 
 _SCHEMES = frozenset({"http", "https"})
 
@@ -98,7 +98,7 @@ class StdinSource:
     key: str = "stdin"
     reader: LineReader = _stdin_lines
 
-    async def urls(self, scope: Scope) -> AsyncIterator[str]:
+    async def urls(self, scope: ScopeView) -> AsyncIterator[str]:
         async for url in _urls_from_lines(self.reader()):
             yield url
 
@@ -110,6 +110,6 @@ class TargetsFileSource:
     path: Path
     key: str = "file"
 
-    async def urls(self, scope: Scope) -> AsyncIterator[str]:
+    async def urls(self, scope: ScopeView) -> AsyncIterator[str]:
         async for url in _urls_from_lines(_file_lines(self.path)):
             yield url

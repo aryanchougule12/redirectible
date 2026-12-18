@@ -37,7 +37,7 @@ if TYPE_CHECKING:
     from .engine.hunt import HuntResult
     from .engine.probe import Fetcher
     from .engine.scanner import Scanner
-    from .engine.scope import Scope, ScopedFetcher
+    from .engine.scope import Scope, ScopedFetcher, ScopeView
 
 app = typer.Typer(
     name="redirectible",
@@ -160,7 +160,7 @@ def _load_scope(url: str, scope_file: Path | None, *, exact_host: bool = False) 
 
 
 def _scoped(
-    raw: Fetcher, scope: Scope, *, rate: float, concurrency: int
+    raw: Fetcher, scope: ScopeView, *, rate: float, concurrency: int
 ) -> ScopedFetcher:
     from .engine.probe import ProbeConfig, ProbeScheduler
     from .engine.scope import ScopedFetcher
@@ -173,7 +173,7 @@ def _scoped(
 
 
 def _scoped_shared_limit(
-    raw: Fetcher, scope: Scope, *, rate: float, concurrency: int
+    raw: Fetcher, scope: ScopeView, *, rate: float, concurrency: int
 ) -> ScopedFetcher:
     """A scope-locked fetcher whose rate is one shared per-host token bucket.
 

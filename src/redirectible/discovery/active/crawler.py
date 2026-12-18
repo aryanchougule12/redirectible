@@ -23,13 +23,13 @@ Rendered links are resolved and scope-filtered exactly like static ones.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 from urllib.parse import urljoin
 from urllib.robotparser import RobotFileParser
 
 from ...engine.probe import Fetcher, ProbeError
-from ...engine.scope import Scope
+from ...engine.scope import ScopeView
 from ._html import extract_links
 from .render import PageRenderer, render_links
 
@@ -52,6 +52,12 @@ class CrawlSource:
     ``render`` turns on headless rendering; ``renderer`` is the injected render
     function (the real Playwright one by default) so tests can drive the
     headless path offline.
+
+    ``on_offscope`` (args: ``referenced_url``, ``source_url``) is called once per
+    distinct **off-scope** URL the crawl sees referenced. Off-scope URLs are
+    **never fetched** -- they are surfaced to the caller (display-only) and
+    nothing more. Left ``None``, off-scope references are silently ignored, so
+    the CLI/batch crawl is unchanged.
     """
 
     fetcher: Fetcher
@@ -62,11 +68,13 @@ class CrawlSource:
     start_url: str | None = None
     render: bool = False
     renderer: PageRenderer | None = None
+    #: Called with (referenced_url, source_url) once per distinct off-scope URL.
+    on_offscope: Callable[[str, str], None] | None = None
     #: Set True once if rendering was requested but no browser was available, so
     #: the caller can report that the crawl fell back to static.
     render_degraded: bool = field(default=False, init=False)
 
-    def _start(self, scope: Scope) -> str:
+    def _start(self, scope: ScopeView) -> str:
         return self.start_url or f"https://{scope.query_domain}/"
 
     async def _robots(self, origin: str) -> RobotFileParser | None:
@@ -111,11 +119,15 @@ class CrawlSource:
             raw_links = raw_links + await self._rendered_links(url)
         return raw_links
 
-    async def urls(self, scope: Scope) -> AsyncIterator[str]:
+    async def urls(self, scope: ScopeView) -> AsyncIterator[str]:
         start = self._start(scope)
         origin = urljoin(start, "/")
         robots = await self._robots(origin)
         seen: set[str] = set()
+        # Distinct off-scope URLs already surfaced this crawl, so a tracker or
+        # CDN referenced from a thousand pages is reported once, not a thousand
+        # times. Never fetched -- display-only.
+        offscope_seen: set[str] = set()
         # Breadth-first by depth level. Within a level, up to ``concurrency``
         # page fetches run at once; across levels dedup is by the shared ``seen``
         # set, so a cycle (A->B->A) is visited once and can never loop. Parallel
@@ -162,9 +174,15 @@ class CrawlSource:
                     base_depth = depth_of[url]
                     for raw in raw_links:
                         target = urljoin(url, raw)
-                        if target in seen or target in queued_next:
-                            continue
                         if scope.allows(target):
+                            # In scope: crawl it (reading the live scope, so a
+                            # just-promoted host is followed on this very level).
+                            if target in seen or target in queued_next:
+                                continue
                             queued_next.add(target)
                             next_level.append((target, base_depth + 1))
+                        elif self.on_offscope is not None and target not in offscope_seen:
+                            # Off scope: surface it, once, and NEVER fetch it.
+                            offscope_seen.add(target)
+                            self.on_offscope(target, url)
             level = next_level

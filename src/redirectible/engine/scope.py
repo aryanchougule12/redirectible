@@ -27,6 +27,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Protocol
 from urllib.parse import urlsplit
 
 from ..detect import ProbeResponse
@@ -252,6 +253,84 @@ class Scope:
         )
 
 
+class ScopeView(Protocol):
+    """The read side of a scope: everything that only *consults* it.
+
+    Both the frozen :class:`Scope` and the mutable :class:`LiveScope` implement
+    this. The fetcher gate, the streaming pipeline and every discovery source
+    depend on ``ScopeView``, not on ``Scope`` directly, so a run can hold a
+    scope that widens under the operator's control (a :class:`LiveScope`)
+    without any of them knowing whether the scope is frozen or live -- the next
+    ``allows`` check simply reflects the current scope.
+    """
+
+    def allows(self, url: str) -> bool: ...
+    def allows_host(self, host: str) -> bool: ...
+    def describe(self) -> str: ...
+    @property
+    def query_domain(self) -> str: ...
+    @property
+    def subdomains_in_scope(self) -> bool: ...
+
+
+@dataclass
+class LiveScope:
+    """A mutable holder around a :class:`Scope` the operator can widen at runtime.
+
+    Reads delegate to ``.current``; :meth:`promote` swaps in a new frozen
+    ``Scope`` carrying one more ``*.registrable`` wildcard. Because every
+    consumer reads through this one object, a promote is seen live by the
+    :class:`ScopedFetcher` gate and by crawls already in flight -- their next
+    scope check admits the newly in-scope host, with no restart and no second
+    gate.
+
+    Safety is unchanged. Scope widens ONLY through :meth:`promote`, ONLY to a
+    clicked host's registrable domain, and the single ``ScopedFetcher`` gate
+    still refuses everything ``.current`` does not allow. A host with no
+    registrable domain cannot be promoted at all.
+    """
+
+    current: Scope
+
+    def allows(self, url: str) -> bool:
+        return self.current.allows(url)
+
+    def allows_host(self, host: str) -> bool:
+        return self.current.allows_host(host)
+
+    def describe(self) -> str:
+        return self.current.describe()
+
+    @property
+    def query_domain(self) -> str:
+        return self.current.query_domain
+
+    @property
+    def subdomains_in_scope(self) -> bool:
+        return self.current.subdomains_in_scope
+
+    def promote(self, host: str) -> bool:
+        """Widen scope to the whole registrable domain of *host*.
+
+        Returns ``True`` when the scope changed. Returns ``False``, widening
+        nothing, when *host* has no registrable domain -- an IP literal,
+        loopback, or a name under no public suffix -- so an unbounded or
+        meaningless subtree can never be promoted, and when that domain is
+        already in scope (idempotent).
+        """
+        registrable = Origin("https", host).registrable_domain
+        if registrable is None:
+            return False
+        if registrable in self.current.wildcards:
+            return False
+        self.current = Scope(
+            exact=self.current.exact,
+            wildcards=self.current.wildcards | {registrable},
+            port=self.current.port,
+        )
+        return True
+
+
 @dataclass(frozen=True)
 class ScopeEvent:
     """One scope decision, for the audit log."""
@@ -266,7 +345,7 @@ class ScopedFetcher:
     """Wrap a fetcher so off-scope requests are refused before they are sent."""
 
     inner: Fetcher
-    scope: Scope
+    scope: ScopeView
     log: list[ScopeEvent] = field(default_factory=list)
 
     async def fetch(

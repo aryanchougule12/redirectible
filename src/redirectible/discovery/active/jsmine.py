@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from urllib.parse import urljoin
 
 from ...engine.probe import Fetcher, ProbeError
-from ...engine.scope import Scope
+from ...engine.scope import ScopeView
 from ._html import extract_script_srcs
 
 # Redirect sinks whose string argument is a navigation target.
@@ -64,7 +64,7 @@ class JsMineSource:
     max_scripts: int = 50
     start_url: str | None = None
 
-    def _start(self, scope: Scope) -> str:
+    def _start(self, scope: ScopeView) -> str:
         return self.start_url or f"https://{scope.query_domain}/"
 
     async def _fetch_text(self, url: str) -> str | None:
@@ -76,7 +76,7 @@ class JsMineSource:
             return None
         return response.text
 
-    async def urls(self, scope: Scope) -> AsyncIterator[str]:
+    async def urls(self, scope: ScopeView) -> AsyncIterator[str]:
         start = self._start(scope)
         page = await self._fetch_text(start)
         if page is None:

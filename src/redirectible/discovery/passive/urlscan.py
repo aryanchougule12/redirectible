@@ -13,7 +13,7 @@ from dataclasses import dataclass
 
 import httpx
 
-from ...engine.scope import Scope
+from ...engine.scope import ScopeView
 from ._http import get_with_retry
 
 _SEARCH_URL = "https://urlscan.io/api/v1/search/"
@@ -54,7 +54,7 @@ class UrlScanSource:
     retries: int = 3
     base_delay: float = 0.5
 
-    async def urls(self, scope: Scope) -> AsyncIterator[str]:
+    async def urls(self, scope: ScopeView) -> AsyncIterator[str]:
         domain = scope.query_domain
         cursor: str | None = None
         for _page in range(self.max_pages):
