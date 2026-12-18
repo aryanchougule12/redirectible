@@ -487,7 +487,7 @@ def run_web(port: int = 8090, *, open_browser: bool = True) -> None:
 
 # --- the single-page dashboard (dependency-light: inline HTML/CSS/JS) ---------
 
-_INDEX_HTML = """<!DOCTYPE html>
+_INDEX_HTML = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8" />
