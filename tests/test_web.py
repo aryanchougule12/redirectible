@@ -257,6 +257,18 @@ async def test_websocket_streams_confirmed_findings_live() -> None:
     assert any(f["type"] == "funnel" for f in frames)
     assert any(f["type"] == "source" for f in frames)
 
+    # Discovered-URL events streamed live, each carrying the URL and the source
+    # that found it, and arriving before the terminal frame (not batched).
+    urls = [f for f in frames if f["type"] == "url"]
+    assert urls, "expected per-URL discovery frames to arrive over the socket"
+    assert all(f["url"] and f["source"] for f in urls)
+    assert all(_HOST in f["url"] for f in urls)
+    assert kinds.index("url") < kinds.index("finished")
+    # The started frame carried the effective scope for the dashboard header.
+    started = frames[0]
+    assert started["config"]["scope"]
+    assert _HOST in started["config"]["scope"]
+
     # Safety: no finding lands on a hardened /safe/ endpoint.
     assert not any("/safe/" in f["target"] for f in findings)
 
@@ -353,6 +365,36 @@ def test_funnel_frame_carries_synth_count() -> None:
         "synth": 3,
         "unreachable": 0,
     }
+
+
+def test_url_frame_carries_url_and_source() -> None:
+    from redirectible.web import stat_frame
+
+    frame = stat_frame(Stat(kind="url", url="https://trusted.com/a?next=/x", source="crawl"))
+    assert frame == {
+        "type": "url",
+        "url": "https://trusted.com/a?next=/x",
+        "source": "crawl",
+    }
+
+
+async def test_config_payload_reports_effective_scope() -> None:
+    app = create_web_app(runner=_lab_runner)
+    # Default: the host and its whole subtree are in scope.
+    subtree = await _post(app, "/api/config", {"target": _HOST, "authorized": True, "all": True})
+    body = subtree.json()
+    assert body["exact_host"] is False
+    assert f"*.{_HOST}" in body["scope"]
+    # --exact-host locks the dashboard to the single host.
+    exact = await _post(
+        app,
+        "/api/config",
+        {"target": _HOST, "authorized": True, "all": True, "exact_host": True},
+    )
+    exact_body = exact.json()
+    assert exact_body["exact_host"] is True
+    assert f"*.{_HOST}" not in exact_body["scope"]
+    assert _HOST in exact_body["scope"]
 
 
 async def test_run_requires_authorization() -> None:

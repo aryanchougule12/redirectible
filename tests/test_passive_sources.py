@@ -57,8 +57,8 @@ async def test_wayback_yields_only_in_scope_with_subdomains() -> None:
     assert not any("evil" in u for u in got)
 
 
-async def test_wayback_apex_only_drops_subdomains() -> None:
-    scope = Scope.resolve("bbc.com")  # apex-only, no subdomains
+async def test_wayback_exact_host_drops_subdomains() -> None:
+    scope = Scope.resolve("bbc.com", exact_host=True)  # exact host, no subdomains
     with respx.mock:
         respx.get("http://web.archive.org/cdx/search/cdx").mock(
             return_value=httpx.Response(200, json=_json("wayback_bbc.json"))

@@ -624,13 +624,16 @@ _LEVEL4_HTML = f"""<!doctype html><html><head><title>level 4</title></head><body
 SPA_RENDERED_LINK = "/vuln/regex_subdomain?redirect=/spa-link"
 
 # A single-page-app shell: its one link exists only after the script runs. The
-# "href" string is assembled from fragments so the static regex cannot match it.
+# URL is assembled at runtime from a leading "/" and a fragment that carries no
+# leading slash, so neither the href/absolute nor the quoted-root-relative
+# extractor can match it statically -- only a rendered DOM exposes the anchor.
+_SPA_TAIL = SPA_RENDERED_LINK[1:]  # drop the leading "/" so no quoted "/..." literal exists
 _SPA_HTML = f"""<!doctype html><html><head><title>spa</title></head><body>
 <div id="app"></div>
 <script>
-var dest = "{SPA_RENDERED_LINK}";
+var dest = "/" + "{_SPA_TAIL}";
 var a = document.createElement("a");
-a.setAttribute("h" + "ref", dest);
+a.setAttribute("href", dest);
 a.textContent = "go";
 document.getElementById("app").appendChild(a);
 </script></body></html>"""
