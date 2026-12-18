@@ -228,6 +228,7 @@ async def test_browser_verification_receives_post_body_and_headers() -> None:
     from redirectible.engine.inject import Injection
 
     e = _endpoint("/vuln/post_redirect")
+    assert e.param is not None
     nonce = mint_nonce()
     payload = nonce_payloads(CANARY_HOST, nonce, "trusted.com")[0]
     captured: list[ProbeRequest] = []
