@@ -393,7 +393,7 @@ async def test_crawler_follows_link_found_only_in_inline_json() -> None:
 
 
 async def test_crawler_follows_in_scope_subdomain_under_subtree_scope() -> None:
-    # Under the default subtree scope, a www page linking a sibling subdomain is
+    # With explicit subtree scope, a page linking a sibling subdomain is
     # followed: a.example.com -> b.example.com -> b.example.com/deep.
     pages = {
         "a.example.com/": '<a href="https://b.example.com/landing">b</a>',
@@ -402,7 +402,7 @@ async def test_crawler_follows_in_scope_subdomain_under_subtree_scope() -> None:
     }
     fetcher = _HostGraphFetcher(pages)
     source = CrawlSource(fetcher, start_url="https://a.example.com/")
-    got = [u async for u in source.urls(Scope.resolve("example.com"))]
+    got = [u async for u in source.urls(Scope.resolve("example.com", include_subdomains=True))]
     assert any("b.example.com/landing" in u for u in got)
     assert any("b.example.com/deep" in u for u in got)
 
