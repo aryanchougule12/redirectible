@@ -8,7 +8,7 @@
 
 `redirectible` finds open redirects by modelling *why* they exist, then confirms
 each one with an independent out-of-band signal — so what it reports has zero
-false positives by construction, not by luck.
+independently verifiable evidence, with false-positive rates measured against a labelled test corpus.
 
 > ⚠️ **Authorized use only.** This is an active scanner that sends live
 > requests. Use it only against systems you own or are explicitly authorized to
@@ -187,18 +187,19 @@ pipx install redirectible
 Python 3.11+. Browser verification is optional (`pip install -e ".[browser]"`
 plus `playwright install chromium`). Without Chromium, findings can reach L2
 through static redirect-chain resolution, but L3/L4 are not claimed. L4 requires
-Chromium to follow the redirect and an independently reachable canary service
-to record the exact nonce. The in-process `--canary local` sink is intended for
-offline tests; use a reachable `--canary https://...` service for live L4 proof.
+Chromium to follow the redirect and a separately reachable canary service to
+record the exact nonce. The in-process `--canary local` sink is intended for
+offline harness tests; it is not reachable by a real Chromium process. Use a
+reachable `--canary https://...` service for live L4 proof.
 
 ## Quickstart (against the bundled lab)
 
 ```bash
-# 1. serve the ground-truth lab and the out-of-band canary
+# 1. serve the ground-truth lab
 redirectible lab serve --port 8080 &
-redirectible canary serve --port 8099 &
 
-# 2. scan an endpoint (the lab's validators trust trusted.com)
+# 2. scan an endpoint (the lab's validators trust trusted.com).
+# Without a browser and externally reachable canary, this example confirms at L2.
 redirectible scan http://127.0.0.1:8080/vuln/startswith \
     --param next --trusted-base https://trusted.com \
     --canary local --authorized --out ./report
