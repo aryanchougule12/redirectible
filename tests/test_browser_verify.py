@@ -44,7 +44,12 @@ async def test_browser_check_replays_method_headers_and_body(monkeypatch: Any) -
             await self.handler(
                 FakeRoute(
                     url,
-                    {"user-agent": "test-browser", "accept": "*/*"},
+                    {
+                        "user-agent": "test-browser",
+                        "accept": "*/*",
+                        "host": "target.example",
+                        "content-length": "37",
+                    },
                 )
             )
             # Model Playwright's inherited route header overrides on redirect.
@@ -92,5 +97,7 @@ async def test_browser_check_replays_method_headers_and_body(monkeypatch: Any) -
     assert captured[0]["headers"]["x-tenant-context"] == "tenant-marker"
     assert captured[0]["headers"]["content-type"] == "application/json"
     assert captured[0]["headers"]["user-agent"] == "test-browser"
+    assert "host" not in captured[0]["headers"]
+    assert "content-length" not in captured[0]["headers"]
     assert "x-tenant-context" not in captured[1]["headers"]
     assert "content-type" not in captured[1]["headers"]
