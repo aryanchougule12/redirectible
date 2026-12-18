@@ -35,7 +35,7 @@ class _GraphFetcher:
                 return ProbeResponse(
                     status_code=200,
                     headers={"content-type": "text/plain"},
-                    text="User-agent: *\\nDisallow: /\\n",
+                    text="User-agent: *\nDisallow: /\n",
                 )
             return ProbeResponse(status_code=404, headers={}, text="")
         text = self.pages.get(f"{parts.hostname}{parts.path}", "")
