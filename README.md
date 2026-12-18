@@ -258,12 +258,15 @@ consolidated report.
 
 ### Active crawler behaviour
 
-The `crawl` source uses breadth-first search (BFS): it admits one depth level,
-yields each page once, fetches that level in bounded concurrent batches, and
-builds the next level from the extracted navigation links. URL identity drops
+The `crawl` source uses a continuous, bounded breadth-first frontier. It
+keeps up to `--concurrency` candidates in flight and schedules newly discovered
+pages as soon as a parent finishes, rather than waiting for every page at a
+depth to finish. URLs are emitted after scope and robots checks, before page
+expansion, so streaming consumers can start work promptly. URL identity drops
 fragments and normalizes scheme/host casing and default ports; meaningful query
 strings are preserved. The URL budget is reserved when a URL is queued, which
-also bounds the next frontier.
+also bounds the frontier. Concurrent requests to one origin share one cached
+robots lookup.
 
 - HTML is parsed with Python's `HTMLParser`. Navigation links and form actions
   are crawled; static assets (images, stylesheets, media and script files) do not
