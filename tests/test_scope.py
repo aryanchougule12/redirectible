@@ -91,6 +91,49 @@ def test_resolve_subdomain_target_scopes_to_its_own_subtree() -> None:
     assert not scope.allows("https://bbc.com/x")  # apex, out
 
 
+def test_resolve_www_alias_widens_to_registrable_domain() -> None:
+    # A leading www. is the canonical apex alias: www.bbc.com means the same
+    # site as bbc.com, so it widens to the whole registrable domain and admits
+    # sibling subdomains that *.www.bbc.com would have excluded.
+    scope = Scope.resolve("www.bbc.com")
+    assert scope.wildcards == frozenset({"bbc.com"})
+    assert scope.allows_host("accounts.bbc.com")
+    assert scope.allows_host("session.bbc.com")
+    assert scope.allows_host("bbc.com")  # the apex itself
+    assert scope.allows_host("www.bbc.com")
+    # bbc.com unchanged; a non-www subdomain still keeps only its own subtree.
+    assert Scope.resolve("bbc.com").wildcards == frozenset({"bbc.com"})
+    sub = Scope.resolve("accounts.bbc.com")
+    assert sub.wildcards == frozenset({"accounts.bbc.com"})
+    assert not sub.allows_host("www.bbc.com")
+    assert not sub.allows_host("session.bbc.com")
+
+
+def test_resolve_www_alias_on_multi_label_psl_suffix() -> None:
+    # www. widening uses the registrable domain, so a multi-label public suffix
+    # resolves to the apex: www.bbc.co.uk -> bbc.co.uk + *.bbc.co.uk.
+    scope = Scope.resolve("www.bbc.co.uk")
+    assert scope.wildcards == frozenset({"bbc.co.uk"})
+    assert scope.allows_host("news.bbc.co.uk")
+    assert not scope.allows("https://bbc.co.uk.evil.com/")
+
+
+def test_resolve_www_alias_respects_exact_host() -> None:
+    # --exact-host still wins: www.bbc.com locks to exactly that host, no widen.
+    scope = Scope.resolve("www.bbc.com", exact_host=True)
+    assert scope.exact == frozenset({"www.bbc.com"})
+    assert scope.wildcards == frozenset()
+    assert not scope.allows_host("accounts.bbc.com")
+    assert not scope.allows_host("bbc.com")
+
+
+def test_resolve_www_alias_still_rejects_lookalikes() -> None:
+    scope = Scope.resolve("www.bbc.com")
+    assert not scope.allows("https://notbbc.com/")
+    assert not scope.allows("https://bbc.com.evil.com/")
+    assert not scope.allows("https://evil-bbc.com/")
+
+
 def test_resolve_exact_host_locks_to_single_host() -> None:
     # The --exact-host opt-out: exactly this host, no subdomains.
     scope = Scope.resolve("bbc.com", exact_host=True)
