@@ -76,9 +76,13 @@ def extract_json_links(text: str, max_links: int = 1000) -> list[str]:
         return []
 
     found: list[str] = []
+    visited_nodes = 0
+    max_nodes = max_links * 20
 
     def visit(value: object) -> None:
-        if len(found) >= max_links:
+        nonlocal visited_nodes
+        visited_nodes += 1
+        if len(found) >= max_links or visited_nodes > max_nodes:
             return
         if isinstance(value, str):
             if _url_shaped(value):
@@ -169,7 +173,8 @@ class _HTMLReferences(HTMLParser):
         if tag == "script":
             self._add(src, resource=True)
             if src:
-                self.script_srcs.append(src.strip())
+                if len(self.script_srcs) < self.max_links:
+                    self.script_srcs.append(src.strip())
             else:
                 self._inline_kind = "script"
                 self._inline_chunks = []
