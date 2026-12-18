@@ -61,7 +61,7 @@ class Finding(BaseModel):
     request_body_b64: str | None = None
     #: True when this finding's parameter was *injected* by active-fuzz mode
     #: (not observed in the target's own URLs). The finding is still real -- it
-    #: cleared the same ladder + canary -- but reports must label it as
+    #: cleared the verification ladder -- but reports must label it as
     #: scanner-introduced, not seen in the wild. Optional so older findings.json
     #: still validate.
     synthetic: bool = False
