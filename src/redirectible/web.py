@@ -706,17 +706,17 @@ _INDEX_HTML = """<!DOCTYPE html>
 </main>
 <section id="workspace">
   <div id="workspace-tabs">
-    <button class="workspace-tab active" data-view="graph">Crawl graph</button>
-    <button class="workspace-tab" data-view="references">Reference inventory</button>
-    <button class="workspace-tab" data-view="crawl">Crawl inventory</button>
+    <button type="button" class="workspace-tab active" data-view="graph">Crawl graph</button>
+    <button type="button" class="workspace-tab" data-view="references">Reference inventory</button>
+    <button type="button" class="workspace-tab" data-view="crawl">Crawl inventory</button>
   </div>
   <div id="view-graph" class="workspace-view active">
     <div id="graph-toolbar">
       <input type="text" id="graph-search" placeholder="Find a URL and focus its node…" />
-      <button id="graph-find">Find</button>
-      <button id="graph-fit">Fit graph</button>
-      <button id="graph-minus" title="Zoom out">−</button>
-      <button id="graph-plus" title="Zoom in">+</button>
+      <button type="button" id="graph-find">Find</button>
+      <button type="button" id="graph-fit">Fit graph</button>
+      <button type="button" id="graph-minus" title="Zoom out">−</button>
+      <button type="button" id="graph-plus" title="Zoom in">+</button>
       <span id="graph-count" aria-live="polite">0 nodes · 0 links</span>
     </div>
     <div id="graph-stage">
@@ -926,7 +926,8 @@ function renderOffscope() {
     const btn = document.createElement("button");
     btn.textContent = e.promoting ? "promoting…" : "Promote";
     btn.disabled = e.promoting;
-    btn.onclick = () => promote(host);
+    btn.type = "button";
+    btn.addEventListener("click", () => promote(host));
     row.appendChild(left); row.appendChild(btn);
     wrap.appendChild(row);
   }
@@ -1575,10 +1576,10 @@ function initCrawlGraph() {
       scale: graphCamera.scale
     });
   });
-  $("graph-fit").onclick = fitCrawlGraph;
-  $("graph-plus").onclick = () => zoomGraphAtCenter(1.35);
-  $("graph-minus").onclick = () => zoomGraphAtCenter(1 / 1.35);
-  $("graph-find").onclick = findGraphUrl;
+  $("graph-fit").addEventListener("click", fitCrawlGraph);
+  $("graph-plus").addEventListener("click", () => zoomGraphAtCenter(1.35));
+  $("graph-minus").addEventListener("click", () => zoomGraphAtCenter(1 / 1.35));
+  $("graph-find").addEventListener("click", findGraphUrl);
   $("graph-search").addEventListener("keydown", event => {
     if (event.key === "Enter") findGraphUrl();
   });
