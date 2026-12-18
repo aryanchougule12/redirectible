@@ -359,8 +359,12 @@ redirectible hunt example.com --targets-file urls.txt --authorized
 - The benchmark corpus is **self-authored**. It measures reproducibility and
   the zero-FP property, not superiority over another tool; run `benchmark/compare/`
   to put it head-to-head yourself.
-- **L3 needs Chromium.** Without a browser binary, client-side JS-sink redirects
-  are detected but not confirmed (they can't be followed server-side).
+- **L3 needs Chromium.** It replays the initial probe method, body, and explicit
+  headers. Probe-supplied headers are removed on cross-origin redirects; probes
+  containing authentication/session headers are skipped rather than replayed
+  without their session. HTTPX cookie-jar credentials are detected and also
+  cause L3 to skip; the browser does not clone the HTTPX cookie jar. Without a
+  browser binary, client-side JS-sink redirects are detected but not confirmed.
 - The JS-sink surface uses a **heuristic regex** to spot `location =`-style
   sinks; a heavily obfuscated sink can slip past it.
 - The disagreement score is a **count of fooled validators**, not a
