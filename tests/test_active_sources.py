@@ -13,6 +13,7 @@ import urllib.parse
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
+from typing import Any
 
 import pytest
 
@@ -901,7 +902,7 @@ async def test_crawler_caps_frontier_when_page_has_many_links() -> None:
         ({"max_links_per_page": 0}, "max_links_per_page"),
     ],
 )
-def test_crawler_rejects_invalid_resource_limits(kwargs: dict[str, int], message: str) -> None:
+def test_crawler_rejects_invalid_resource_limits(kwargs: dict[str, Any], message: str) -> None:
     with pytest.raises(ValueError, match=message):
         CrawlSource(_GraphFetcher({}), **kwargs)
 
