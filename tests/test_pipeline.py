@@ -606,7 +606,9 @@ async def test_on_stat_is_pure_telemetry_and_is_emitted() -> None:
     # The lab references off-scope hosts, so off-scope telemetry is emitted too
     # (display-only -- those URLs never become candidates or findings, which the
     # findings-equivalence assertion above confirms).
-    assert {s.kind for s in stats} == {"source", "funnel", "url", "offscope"}
+    kinds = {s.kind for s in stats}
+    assert {"source", "funnel", "url", "offscope"} <= kinds
+    assert {"reference", "crawl", "classification", "scan"} <= kinds
     # Per-source counts cover every active source.
     sourced = {s.source for s in stats if s.kind == "source"}
     assert {"crawl", "sitemap", "js"} <= sourced
