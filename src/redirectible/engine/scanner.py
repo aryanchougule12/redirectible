@@ -57,9 +57,12 @@ class Candidate:
 
 def _script_execution_payload(marker: str) -> str:
     """Return a benign javascript: probe that changes only a local DOM marker."""
+    attribute_codes = ",".join(str(ord(char)) for char in "data-redirectible-executed")
+    marker_codes = ",".join(str(ord(char)) for char in marker)
     return (
-        "javascript:document.documentElement.setAttribute("
-        f"'data-redirectible-executed','{marker}')"
+        "javascript:void(document.documentElement.setAttribute("
+        f"String.fromCharCode({attribute_codes}),"
+        f"String.fromCharCode({marker_codes})))"
     )
 
 

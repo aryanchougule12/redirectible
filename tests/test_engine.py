@@ -19,6 +19,7 @@ from typing import Any
 import pytest
 
 from redirectible.canary.sink import create_sink_app, mint_nonce
+from redirectible.detect.surfaces import ProbeResponse, extract_targets
 from redirectible.differential.browser import resolve_navigation
 from redirectible.differential.origin import Origin
 from redirectible.engine.browser_verify import browser_check
@@ -160,9 +161,14 @@ def _simulated_script_browser_check(
             method=request.method,
             body=request.body,
         )
+        attribute_codes = ",".join(
+            str(ord(character)) for character in "data-redirectible-executed"
+        )
+        marker_codes = ",".join(str(ord(character)) for character in marker)
         marker_statement = (
             "document.documentElement.setAttribute("
-            f"'data-redirectible-executed','{marker}')"
+            f"String.fromCharCode({attribute_codes}),"
+            f"String.fromCharCode({marker_codes}))"
         )
         if "location.href" in response.text and marker_statement in response.text:
             return BrowserResult(
@@ -218,6 +224,23 @@ def test_browser_navigation_pack_uses_execution_marker_candidate() -> None:
     assert javascript_candidates
     assert all(candidate.requires_browser for candidate in javascript_candidates)
     assert all(candidate.payload.startswith("javascript:") for candidate in javascript_candidates)
+
+
+def test_script_marker_payload_is_fully_extracted_from_js_sink() -> None:
+    candidate = next(
+        item
+        for item in _candidates_for(QUERY, TRUSTED_BASE, CANARY_HOST)
+        if item.script_marker is not None
+    )
+    response = ProbeResponse(
+        status_code=200,
+        headers={},
+        text=f'<script>location.href = "{candidate.payload}"</script>',
+    )
+    targets = extract_targets(response)
+    assert targets
+    assert targets[0].target == candidate.payload
+    assert "'" not in candidate.payload and '"' not in candidate.payload
 
 
 # --- every vulnerable endpoint fires at its expected tier -------------------
