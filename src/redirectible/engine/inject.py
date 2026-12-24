@@ -62,7 +62,10 @@ def _host_of_value(value: str) -> str | None:
     port (``localhost:8181`` trusted vs ``localhost:8183`` attacker) relies on it.
     """
     v = value.strip()
-    candidate = v if ("//" in v or ":" in v) else f"//{v}"
+    # A full URL (has a scheme, e.g. http://host:port/x) parses as-is; a bare
+    # authority (host or host:port) is prefixed with // so urlsplit does not read
+    # "localhost:8183" as scheme "localhost" + path "8183".
+    candidate = v if "://" in v else f"//{v}"
     parts = urlsplit(candidate)
     host = parts.hostname
     if host is None:

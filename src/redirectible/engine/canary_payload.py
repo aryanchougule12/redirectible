@@ -75,6 +75,40 @@ def _ipv4_dword(ip: str) -> int:
     return (octets[0] << 24) | (octets[1] << 16) | (octets[2] << 8) | octets[3]
 
 
+def crossing_payloads(
+    canary_host: str,
+    trusted_host: str,
+    trusted_scheme: str = "https",
+    canary_port: int | None = None,
+    trusted_port: int | None = None,
+    landing_path: str = "",
+) -> list[str]:
+    """Clean (non-nonce) off-origin shapes that land on a *fixed* canary path.
+
+    Some targets pin the redirect destination to one exact path on an otherwise
+    off-origin authority -- a framework fixture that accepts a bypass only when
+    it resolves to ``http://sink:port/collect``, rejecting any other path. A
+    nonce-in-path shape is refused there, so these shapes carry a caller-supplied
+    ``landing_path`` instead and are confirmed by the L2 origin-crossing check
+    (no out-of-band nonce). The three families are the authority-confusion
+    bypasses such fixtures turn on: a plain absolute URL (host-only /
+    port-ignoring checks), a network-path reference (``//`` authority
+    replacement), and userinfo (a raw-prefix guard fooled by ``trusted@sink``).
+    """
+    trusted = (
+        f"{trusted_host}:{trusted_port}" if trusted_port is not None else trusted_host
+    )
+    canary = (
+        f"{canary_host}:{canary_port}" if canary_port is not None else canary_host
+    )
+    path = landing_path.lstrip("/")
+    return [
+        f"{trusted_scheme}://{canary}/{path}",  # absolute: host-only/port-ignoring
+        f"//{canary}/{path}",  # network-path: // authority replacement
+        f"{trusted_scheme}://{trusted}@{canary}/{path}",  # userinfo: raw-prefix bypass
+    ]
+
+
 def nonce_payloads(
     canary_host: str,
     nonce: str,

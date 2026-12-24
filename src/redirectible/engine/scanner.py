@@ -19,7 +19,7 @@ from ..canary.sink import mint_nonce
 from ..detect import extract_targets
 from ..differential.origin import Origin
 from ..differential.panel import DifferentialResult, evaluate
-from .canary_payload import nonce_payloads
+from .canary_payload import crossing_payloads, nonce_payloads
 from .chain import ChainResult
 from .controls import baseline_control, negative_control
 from .finding import ChainHop, Finding, Severity, classify_severity
@@ -92,8 +92,16 @@ def _build_candidates(
     canary_ip: str | None = None,
     canary_port: int | None = None,
     max_dangerous: int = 3,
+    landing_paths: tuple[str, ...] = (),
 ) -> list[Candidate]:
-    """Canary nonce payloads (one fresh nonce each) plus dangerous-scheme ones."""
+    """Canary nonce payloads (one fresh nonce each) plus dangerous-scheme ones.
+
+    When *landing_paths* is set, clean (non-nonce) origin-crossing shapes that
+    land on each given path are appended -- for targets that pin the redirect to
+    one fixed path on an off-origin authority (see
+    :func:`~redirectible.engine.canary_payload.crossing_payloads`). These confirm
+    at L2 by origin crossing rather than L4.
+    """
     host = trusted_base.host
     if host is None:
         raise ValueError("trusted base must have a host")
@@ -153,6 +161,21 @@ def _build_candidates(
             cands.append(Candidate(item.payload, item.result, None, None))
         seen.add(item.payload)
 
+    # Clean origin-crossing shapes at caller-pinned paths (fixed-path fixtures).
+    for landing_path in landing_paths:
+        for payload in crossing_payloads(
+            canary_host,
+            host,
+            trusted_base.scheme,
+            canary_port,
+            trusted_base.port,
+            landing_path,
+        ):
+            if payload in seen:
+                continue
+            cands.append(Candidate(payload, evaluate(payload, trusted_base), None, None))
+            seen.add(payload)
+
     cands.sort(key=_sort_key)
     return cands
 
@@ -165,20 +188,25 @@ def _candidates_for(
     canary_port: int | None = None,
     payload_packs: tuple[str, ...] = (),
     max_pack_candidates: int = 25,
+    landing_paths: tuple[str, ...] = (),
 ) -> list[Candidate]:
     """Build nonce probes plus any explicitly selected, versioned payload pack.
 
     Pack values are opt-in and locally generated. Browser-required packs mark
     their candidates so an L2-only parser simulation cannot confirm them.
     """
-    if injection.location == "header":
+    # A host-reflecting header sink consumes a bare authority, not a URL. A
+    # URL-carrying header (X-Original-URL) or a cookie carries a whole URL, so it
+    # uses the normal URL candidate set, like the query surface.
+    if injection.location == "header" and injection.header_kind == "host":
         authority = (
             f"{canary_host}:{canary_port}" if canary_port is not None else canary_host
         )
         return [Candidate(authority, evaluate(authority, trusted_base), None, None)]
 
     candidates = _build_candidates(
-        trusted_base, canary_host, canary_ip=canary_ip, canary_port=canary_port
+        trusted_base, canary_host, canary_ip=canary_ip, canary_port=canary_port,
+        landing_paths=landing_paths,
     )
     if payload_packs:
         from ..mutators.packs import (
@@ -331,6 +359,10 @@ class Scanner:
     payload_packs: tuple[str, ...] = ()
     #: Per-injection upper bound for explicitly selected pack candidates.
     max_pack_candidates: int = 25
+    #: Optional fixed landing paths on the canary authority. When set, clean
+    #: origin-crossing shapes landing on each path are added -- for targets that
+    #: pin the redirect to one exact off-origin path. Empty = unchanged.
+    landing_paths: tuple[str, ...] = ()
     #: Targets dropped during the most recent :meth:`scan` because a transport
     #: failure made them unreachable. Overwritten by each :meth:`scan`; surfaced
     #: in the recon summary so one bad candidate is counted, not crashed on.
@@ -479,11 +511,25 @@ class Scanner:
         markers: Markers = DEFAULT_MARKERS,
     ) -> list[Finding]:
         """Controls + ranked ladder for one (endpoint, param, injection)."""
+        from .controls import BaselineVerdict
+
         canary_port = urlsplit(self.canary_base).port
         baseline = await baseline_control(
             self.lab_fetcher, entry, param, headers, injection, markers=markers
         )
-        if baseline.suppresses:
+        # NO_SINK (no benign value accepted) normally suppresses as an
+        # optimisation. But an origin-scoped fixture can be strict enough to
+        # reject every benign same-origin value yet still accept an
+        # authority-confusion attack (a host-only/port-ignoring or network-path
+        # guard). There, NO_SINK is not "no sink" -- it is "benign input is
+        # refused" -- so proceed to the ladder; the L0 input-dependence gate, the
+        # negative control and double-confirm still guard against false
+        # positives. A FIXED endpoint (input-independent, e.g. the safe-partner
+        # trap) is always suppressed.
+        origin_scoped = trusted_base.registrable_domain is None
+        if baseline.suppresses and not (
+            origin_scoped and baseline.verdict == BaselineVerdict.NO_SINK
+        ):
             return []
         if await negative_control(
             self.lab_fetcher, entry, param, self.canary_host, headers, injection,
@@ -498,6 +544,7 @@ class Scanner:
             canary_port,
             self.payload_packs,
             self.max_pack_candidates,
+            self.landing_paths,
         )
         results = await asyncio.gather(
             *(self._verify(c, entry, param, headers, injection, markers) for c in candidates),

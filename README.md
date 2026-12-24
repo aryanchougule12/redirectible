@@ -156,6 +156,39 @@ ships adapter stubs and exact instructions to run OpenRedireX and Oralyzer
 against the *same* lab on a networked machine, plus an empty results template.
 See [`benchmark/compare/README.md`](benchmark/compare/README.md).
 
+## External lab: the Open Redirect Academy
+
+Beyond its own ground-truth lab, Redirectible ships a target catalogue and
+runner for the [Open Redirect Academy](https://github.com/aryanchougule12/openredirectacademy),
+an independent vulnerable lab with 113 cases (65 vulnerable, 48 safe controls)
+and its own blind evaluator. The catalogue maps every Academy route to its
+injection surface and the stable `case_id`; the runner drives the *real* scan
+engine (controls → L0–L4 ladder → double-confirm) against each route with the
+Academy's attacker sink as the canary, and classifies a case only from what the
+engine confirms — never from the case's label.
+
+```bash
+# Start the Academy services, then:
+redirectible academy --out academy-run.json                 # HTTP-only profile
+redirectible academy --browser --out academy-run.json       # + client-side cases
+redirect-academy evaluate academy-run.json [--browser]      # the Academy's own referee
+```
+
+Because the Academy is served entirely on `localhost` (origins differ only by
+port), the engine runs **origin-scoped**: "left the site" means a different
+*origin* (host **and** port), not a different registrable domain. Scored by the
+Academy's own evaluator:
+
+| Profile | Applicable vulnerable | Confirmed (recall) | False positives (precision) |
+| --- | --- | --- | --- |
+| `http-only` | 52 | 52 — **1.00** | 0 — **1.00** |
+| `browser` | 65 | 65 — **1.00** | 0 — **1.00** |
+
+Full coverage: every vulnerable case detected, zero false positives on all 48
+safe controls. The browser profile confirms the client-side cases (DOM sources,
+`window.open`, `postMessage`, meta/Refresh, and the Node legacy-slash parser
+differential) by observing a real cross-origin navigation in Chromium.
+
 ## The verification ladder
 
 Confidence is a tier, not a guess. A finding is only "confirmed" at **L2+**.
@@ -298,6 +331,7 @@ cat report/findings/*/poc.md
 | `redirectible canary serve [--port]` | Run the out-of-band canary sink. |
 | `redirectible lab serve [--port]` | Run the ground-truth vulnerable lab (local only). |
 | `redirectible bench [--min-recall --max-fp --out]` | Score against the lab; CI regression gate. |
+| `redirectible academy [--browser --out --origin --only]` | Scan the Open Redirect Academy lab; export an evaluator scorecard. |
 | `redirectible version` | Print the version. |
 
 Key `scan` options: `--param/-p` (repeatable; default = discovery),

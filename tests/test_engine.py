@@ -422,11 +422,20 @@ async def test_l4_is_not_claimed_without_browser_originated_canary_hit() -> None
     assert v.canary_hit is None
 
 
-async def test_l3_browser_check_skips_without_chromium() -> None:
+async def test_l3_browser_check_skips_without_chromium(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Deterministically simulate "Playwright not importable" so the graceful
+    # SKIP path is exercised regardless of whether a Chromium is installed in
+    # the environment (and without depending on outbound network reachability).
+    import sys
+    import types
+
+    empty = types.ModuleType("playwright.async_api")
+    monkeypatch.setitem(sys.modules, "playwright.async_api", empty)
     result = await browser_check(ProbeRequest(url="https://example.com"))
-    if result.outcome is L3Outcome.PASSED:
-        pytest.skip("a real Chromium is installed; live navigation covered elsewhere")
     assert result.outcome is L3Outcome.SKIPPED
+    assert "playwright not installed" in result.detail
 
 
 async def test_browser_divergence_flags_a_mismatch_with_the_chain() -> None:

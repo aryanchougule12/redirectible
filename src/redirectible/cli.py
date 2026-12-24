@@ -7,6 +7,7 @@ Subcommands:
 * ``canary serve`` -- run the out-of-band canary sink as a real HTTP server.
 * ``lab serve``    -- run the ground-truth vulnerable lab as a real server.
 * ``bench``        -- (Step 6) score the engine against the lab manifest.
+* ``academy``      -- scan the Open Redirect Academy lab, export an evaluator scorecard.
 * ``payload-packs`` -- list versioned, evidence-linked mutation packs.
 * ``tui``          -- live interactive terminal UI over the streaming pipeline.
 * ``web``          -- local browser dashboard with live findings over a socket.
@@ -1070,6 +1071,98 @@ def bench(
         typer.echo("REGRESSION: " + "; ".join(failures))
         raise typer.Exit(1)
     typer.echo(f"Results written to {out}/")
+
+
+@app.command()
+def academy(
+    out: Annotated[
+        Path, typer.Option("--out", help="Write the evaluator JSON scorecard here.")
+    ] = Path("academy-run.json"),
+    browser: Annotated[
+        bool,
+        typer.Option(
+            "--browser/--no-browser",
+            help="Confirm client-side (browser-required) cases in a real browser.",
+        ),
+    ] = False,
+    origin: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--origin",
+            help="Override a service origin, e.g. --origin portal=http://localhost:8181 "
+            "(repeatable). Services: portal, idp, attacker, internal, node, java, "
+            "aspnet, spring.",
+        ),
+    ] = None,
+    only: Annotated[
+        list[str] | None,
+        typer.Option("--only", help="Scan only these case_ids (repeatable)."),
+    ] = None,
+    concurrency: Annotated[
+        int, typer.Option("--concurrency", help="Concurrent cases.")
+    ] = _DEFAULT_CONCURRENCY,
+    run_id: Annotated[
+        str, typer.Option("--run-id", help="Identifier stored in the scorecard.")
+    ] = "redirectible",
+) -> None:
+    """Scan the Open Redirect Academy lab and export an evaluator scorecard.
+
+    Drives the real scan engine against every catalogued Academy route (the
+    attacker sink is the engine's canary), classifies each case only from what
+    the engine confirms, and writes the Academy evaluator's JSON interchange
+    file. Feed the output to ``redirect-academy evaluate <file>`` (add
+    ``--browser`` there too when you pass ``--browser`` here). HTTP-only by
+    default; ``--browser`` also confirms the client-side cases via Chromium.
+    """
+    import json
+
+    from .academy import AcademyRunConfig, export_payload, run_academy
+
+    overrides: dict[str, str] = {}
+    for item in origin or []:
+        if "=" not in item:
+            typer.echo(f"invalid --origin {item!r}; expected service=url")
+            raise typer.Exit(2)
+        service, url = item.split("=", 1)
+        overrides[service.strip()] = url.strip()
+
+    cfg = AcademyRunConfig(
+        service_origins=overrides,
+        browser_enabled=browser,
+        concurrency=concurrency,
+        only=tuple(only) if only else None,
+    )
+    results = asyncio.run(run_academy(cfg))
+    payload = export_payload(results, run_id=run_id, browser_enabled=browser)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    confirmed = sum(r.classification == "confirmed" for r in results)
+    candidate = sum(r.classification == "candidate" for r in results)
+    vuln = [r for r in results if r.expected == "vulnerable"]
+    safe = [r for r in results if r.expected == "safe"]
+    vuln_confirmed = sum(r.classification == "confirmed" for r in vuln)
+    safe_confirmed = [r.case_id for r in safe if r.classification == "confirmed"]
+    errors = [r for r in results if r.error]
+
+    typer.echo(
+        f"Academy {'browser' if browser else 'http-only'} run: "
+        f"{confirmed} confirmed, {candidate} candidate across {len(results)} cases."
+    )
+    typer.echo(
+        f"  Local sanity (vs catalogue labels): {vuln_confirmed}/{len(vuln)} "
+        f"vulnerable confirmed; {len(safe_confirmed)} safe confirmed."
+    )
+    if safe_confirmed:
+        typer.echo("  FALSE POSITIVES: " + ", ".join(safe_confirmed))
+    if errors:
+        typer.echo(f"  {len(errors)} case(s) errored: "
+                   + ", ".join(f"{r.case_id}" for r in errors[:10]))
+    typer.echo(f"Scorecard written to {out}")
+    typer.echo(
+        "Score it: redirect-academy evaluate "
+        f"{out}{' --browser' if browser else ''}"
+    )
 
 
 @app.command()
