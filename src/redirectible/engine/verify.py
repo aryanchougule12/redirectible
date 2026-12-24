@@ -119,9 +119,19 @@ def _merge_headers(
 
 
 def _reaches_canary(
-    origin: Origin | None, canary_host: str, canary_ip: str | None = None
+    origin: Origin | None,
+    canary_host: str,
+    canary_ip: str | None = None,
+    canary_port: int | None = None,
 ) -> bool:
     if origin is None:
+        return False
+    # When the canary is pinned to a specific port (a localhost/IP lab where the
+    # trusted and attacker origins share a host and differ only by port), the
+    # port must match too -- otherwise a redirect back to the trusted origin on
+    # the same host would be mistaken for an attacker hit. With no canary_port
+    # (the default, and the engine's own lab) matching stays host-only.
+    if canary_port is not None and origin.effective_port != canary_port:
         return False
     if origin.host == normalize_host(canary_host):
         return True
@@ -141,6 +151,7 @@ async def verify(
     canary_nonce: str | None = None,
     canary_base: str = "http://canary",
     canary_ip: str | None = None,
+    canary_port: int | None = None,
     browser_check: BrowserCheck | None = None,
     script_marker: str | None = None,
     max_hops: int = 10,
@@ -182,7 +193,7 @@ async def verify(
     l1_surfaces: list[str] = []
     for detected in targets_payload:
         origin = resolve_origin(detected.target, payload_url)
-        if _reaches_canary(origin, canary_host, canary_ip):
+        if _reaches_canary(origin, canary_host, canary_ip, canary_port):
             l1_surfaces.append(detected.surface.value)
     reached[Tier.L1_HEADER] = bool(l1_surfaces)
 
@@ -193,7 +204,9 @@ async def verify(
     final = chain.final_origin
     dangerous = final is not None and final.is_dangerous_scheme
     followed = chain.stop_reason == StopReason.OFF_SITE
-    reached[Tier.L2_CHAIN] = followed and _reaches_canary(final, canary_host, canary_ip)
+    reached[Tier.L2_CHAIN] = followed and _reaches_canary(
+        final, canary_host, canary_ip, canary_port
+    )
 
     # --- L3: a real browser navigation (optional, guarded) ----------------
     l3_outcome = L3Outcome.NOT_ATTEMPTED
@@ -243,6 +256,10 @@ async def verify(
                     and browser_final_host != final.host
                 ):
                     browser_divergence = True
+                # A real browser only reports the landing host, not its port, so
+                # the port guard from _reaches_canary cannot be applied here; the
+                # computed chain origin (which is port-checked at L2) carries the
+                # port evidence. Host (and IPv4-literal) match is the browser rung.
                 browser_landed_on_canary = (
                     browser_final_host == normalize_host(canary_host)
                     or (

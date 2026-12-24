@@ -82,14 +82,22 @@ def nonce_payloads(
     trusted_scheme: str = "https",
     canary_ip: str | None = None,
     canary_port: int | None = None,
+    trusted_port: int | None = None,
 ) -> list[str]:
     """Every nonce-carrying bypass shape, for the scanner to try in turn.
 
     A non-default *canary_port* is embedded in each authority so browser
-    navigation reaches the configured listener. When *canary_ip* is given,
-    IPv4-literal shapes are appended after the host shapes. Shape indices stay
-    stable for re-minting.
+    navigation reaches the configured listener. *trusted_port* makes the shapes
+    that embed the trusted authority (userinfo, substring-in-fragment,
+    backslash-authority) carry the full ``host:port`` the validator trusts --
+    essential for a lab whose trusted and attacker origins share a host and
+    differ only by port, where a raw-prefix guard checks ``http://host:port``.
+    When *canary_ip* is given, IPv4-literal shapes are appended after the host
+    shapes. Shape indices stay stable for re-minting.
     """
+    trusted = (
+        f"{trusted_host}:{trusted_port}" if trusted_port is not None else trusted_host
+    )
     canary_authority = (
         f"{canary_host}:{canary_port}" if canary_port is not None else canary_host
     )
@@ -108,7 +116,7 @@ def nonce_payloads(
     payloads = [
         shape.format(
             scheme=trusted_scheme,
-            trusted=trusted_host,
+            trusted=trusted,
             canary=canary_authority,
             canary_idna=canary_idna,
             nonce=nonce,

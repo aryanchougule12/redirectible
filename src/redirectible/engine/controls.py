@@ -24,28 +24,17 @@ from enum import StrEnum
 from ..detect import extract_targets
 from ..differential.browser import resolve_origin
 from ..differential.origin import Origin
-from .inject import HEADER_BENIGN_SHAPES, QUERY, Injection
+from .inject import QUERY, Injection
+from .markers import DEFAULT_MARKERS, Markers
 from .probe import Fetcher
 from .verify import Tier, verify
 
-#: Benign, in-scope value *shapes* carrying a ``{m}`` marker, because different
-#: validators accept different shapes and we are black-box. Each shape is sent
-#: twice with distinct markers (:data:`_MARKERS`); if any accepted shape's
-#: reflected target changes with the marker, the redirect is input-controlled.
-_BENIGN_SHAPES = (
-    "/{m}",  # relative (covers denylist-of-slashes validators)
-    "https://trusted.com/{m}",  # bare allowed host
-    "https://app.trusted.com/{m}",  # subdomain (covers hostname/suffix checks)
-    "//trusted.com/{m}",  # protocol-relative
-)
-
 #: Two in-scope markers. A target that varies between them is input-driven; one
-#: that stays constant regardless is a fixed redirect, not a usable sink.
+#: that stays constant regardless is a fixed redirect, not a usable sink. The
+#: benign value *shapes* and the negative-control lookalike are derived from the
+#: trusted base (see :class:`Markers`) so they speak the target's own origin;
+#: for a trusted.com base they equal the engine's historical constants.
 _MARKERS = ("redirectible-baseline-aaa", "redirectible-baseline-bbb")
-
-#: A lookalike that is *not* a real bypass: same-site, so it must never reach
-#: the canary. If it does, the detector is wrong here.
-_NEGATIVE = "https://trusted.com/redirectible-negative-control"
 
 
 class BaselineVerdict(StrEnum):
@@ -97,6 +86,8 @@ async def baseline_control(
     param: str | None,
     headers: dict[str, str] | None = None,
     injection: Injection = QUERY,
+    *,
+    markers: Markers = DEFAULT_MARKERS,
 ) -> BaselineResult:
     """Classify whether the redirect is input-controlled, fixed, or absent.
 
@@ -110,7 +101,11 @@ async def baseline_control(
     (the URL shapes vary only the path, which a header sink discards).
     """
     marker_a, marker_b = _MARKERS
-    shapes = HEADER_BENIGN_SHAPES if injection.location == "header" else _BENIGN_SHAPES
+    shapes = (
+        markers.header_benign_shapes
+        if injection.location == "header"
+        else markers.benign_shapes
+    )
     accepted_targets: list[str] = []
     for shape in shapes:
         ta = await _primary_target(
@@ -140,9 +135,19 @@ async def negative_control(
     canary_host: str,
     headers: dict[str, str] | None = None,
     injection: Injection = QUERY,
+    *,
+    markers: Markers = DEFAULT_MARKERS,
+    canary_port: int | None = None,
 ) -> bool:
     """Return True if the detector *misfires*: a non-bypass reaches the canary."""
     result = await verify(
-        fetcher, entry, param, _NEGATIVE, canary_host, headers=headers, injection=injection
+        fetcher,
+        entry,
+        param,
+        markers.negative,
+        canary_host,
+        headers=headers,
+        injection=injection,
+        canary_port=canary_port,
     )
     return result.reached[Tier.L1_HEADER] or result.reached[Tier.L2_CHAIN]

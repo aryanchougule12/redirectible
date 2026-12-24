@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from urllib.parse import urlsplit
 
 from ..canary.sink import mint_nonce
@@ -25,6 +25,7 @@ from .controls import baseline_control, negative_control
 from .finding import ChainHop, Finding, Severity, classify_severity
 from .impact import classify_impact
 from .inject import QUERY, Injection, extra_injections
+from .markers import DEFAULT_MARKERS, Markers
 from .probe import Fetcher, ProbeError
 from .rank import generate_ranked, generate_ranked_from_packs
 from .verify import BrowserCheck, Tier, Verification, verify
@@ -101,12 +102,14 @@ def _build_candidates(
     # One nonce per shape so an OOB hit maps to exactly one payload.
     probe_nonce = mint_nonce()
     shapes = nonce_payloads(
-        canary_host, probe_nonce, host, trusted_base.scheme, canary_ip, canary_port
+        canary_host, probe_nonce, host, trusted_base.scheme, canary_ip, canary_port,
+        trusted_port=trusted_base.port,
     )
     for i in range(len(shapes)):
         nonce = mint_nonce()
         payload = nonce_payloads(
-            canary_host, nonce, host, trusted_base.scheme, canary_ip, canary_port
+            canary_host, nonce, host, trusted_base.scheme, canary_ip, canary_port,
+            trusted_port=trusted_base.port,
         )[i]
         cands.append(Candidate(payload, evaluate(payload, trusted_base), nonce, i))
 
@@ -344,7 +347,8 @@ class Scanner:
 
     async def _verify(self, c: Candidate, entry: str, param: str | None,
                       headers: dict[str, str] | None,
-                      injection: Injection) -> Verification:
+                      injection: Injection,
+                      markers: Markers = DEFAULT_MARKERS) -> Verification:
         use_canary = self.canary_fetcher is not None and c.nonce is not None
         return await verify(
             self.lab_fetcher,
@@ -352,10 +356,12 @@ class Scanner:
             param,
             c.payload,
             self.canary_host,
+            sentinel=markers.sentinel,
             canary_fetcher=self.canary_fetcher if use_canary else None,
             canary_nonce=c.nonce if use_canary else None,
             canary_base=self.canary_base,
             canary_ip=self.canary_ip,
+            canary_port=urlsplit(self.canary_base).port,
             browser_check=self.browser_check,
             script_marker=c.script_marker,
             max_hops=self.max_hops,
@@ -366,6 +372,7 @@ class Scanner:
     async def _l0_live(
         self, injection: Injection, entry: str, param: str | None,
         headers: dict[str, str] | None,
+        markers: Markers = DEFAULT_MARKERS,
     ) -> bool:
         """Cheap two-probe gate: does this injection location feed the sink?
 
@@ -376,11 +383,10 @@ class Scanner:
         same target twice and is skipped before the full controls + ladder run.
         The default query injection skips this gate (it always runs, unchanged).
         """
-        if injection.location == "header":
-            marker_a, marker_b = "sub-l0a.trusted.com", "sub-l0b.trusted.com"
+        if injection.location == "header" and injection.header_kind == "host":
+            marker_a, marker_b = markers.l0_header_markers
         else:
-            marker_a = "https://trusted.com/redirectible-l0a"
-            marker_b = "https://trusted.com/redirectible-l0b"
+            marker_a, marker_b = markers.l0_url_markers
 
         async def primary(value: str) -> str | None:
             req = injection.place(entry, param, value)
@@ -415,19 +421,53 @@ class Scanner:
         no control, probe, ladder or verification step, so a synthetic scan is
         byte-for-byte the same scan as a real one -- only the label differs.
         """
+        markers = Markers.from_origin(trusted_base)
+        # The default query surface uses ``single`` behaviour, where hpp_benign
+        # is irrelevant, so QUERY is used unchanged; the HPP extra carries the
+        # derived benign first value.
         best: list[Finding] = await self._scan_injection(
-            QUERY, entry, param, trusted_base, headers
+            QUERY, entry, param, trusted_base, headers, markers
         )
-        for injection in extra_injections():
+        for injection in extra_injections(markers):
             if injection.needs_param and param is None:
                 continue
-            if not await self._l0_live(injection, entry, param, headers):
+            if not await self._l0_live(injection, entry, param, headers, markers):
                 continue
-            found = await self._scan_injection(injection, entry, param, trusted_base, headers)
+            found = await self._scan_injection(
+                injection, entry, param, trusted_base, headers, markers
+            )
             best = _stronger(best, found)
         if synthetic:
             best = [f.model_copy(update={"synthetic": True}) for f in best]
         return best
+
+    async def scan_injection(
+        self,
+        entry: str,
+        param: str | None,
+        trusted_base: Origin,
+        injection: Injection,
+        *,
+        headers: dict[str, str] | None = None,
+        synthetic: bool = False,
+    ) -> list[Finding]:
+        """Run the controls + ladder for one explicit injection surface.
+
+        Unlike :meth:`scan_param` (which tries the query surface plus the cheap
+        auto-probed extras), this drives exactly the surface, HTTP method and
+        header/cookie the caller names -- the entry point a known target
+        catalogue uses to reach, say, a ``PUT`` JSON body or a ``Forwarded``
+        header. Markers are derived from *trusted_base* so the controls speak the
+        target's own origin.
+        """
+        markers = Markers.from_origin(trusted_base)
+        inj = injection
+        if inj.location == "query" and inj.behavior == "hpp" and inj.hpp_benign is None:
+            inj = replace(inj, hpp_benign=markers.hpp_benign)
+        found = await self._scan_injection(inj, entry, param, trusted_base, headers, markers)
+        if synthetic:
+            found = [f.model_copy(update={"synthetic": True}) for f in found]
+        return found
 
     async def _scan_injection(
         self,
@@ -436,19 +476,20 @@ class Scanner:
         param: str | None,
         trusted_base: Origin,
         headers: dict[str, str] | None,
+        markers: Markers = DEFAULT_MARKERS,
     ) -> list[Finding]:
         """Controls + ranked ladder for one (endpoint, param, injection)."""
+        canary_port = urlsplit(self.canary_base).port
         baseline = await baseline_control(
-            self.lab_fetcher, entry, param, headers, injection
+            self.lab_fetcher, entry, param, headers, injection, markers=markers
         )
         if baseline.suppresses:
             return []
         if await negative_control(
-            self.lab_fetcher, entry, param, self.canary_host, headers, injection
+            self.lab_fetcher, entry, param, self.canary_host, headers, injection,
+            markers=markers, canary_port=canary_port,
         ):
             return []  # detector misfires here; everything is suspect
-
-        canary_port = urlsplit(self.canary_base).port
         candidates = _candidates_for(
             injection,
             trusted_base,
@@ -459,7 +500,7 @@ class Scanner:
             self.max_pack_candidates,
         )
         results = await asyncio.gather(
-            *(self._verify(c, entry, param, headers, injection) for c in candidates),
+            *(self._verify(c, entry, param, headers, injection, markers) for c in candidates),
             return_exceptions=True,
         )
         # A transport drop while verifying one payload shape must not abort the
@@ -500,7 +541,7 @@ class Scanner:
         reproduced = False
         if best_v.tier >= Tier.L2_CHAIN:
             reproduced = await self._double_confirm(
-                best_c, entry, param, trusted_base, headers, injection
+                best_c, entry, param, trusted_base, headers, injection, markers
             )
             if not reproduced:
                 return []  # confirmed hit that would not reproduce: drop
@@ -598,6 +639,7 @@ class Scanner:
         trusted_base: Origin,
         headers: dict[str, str] | None,
         injection: Injection,
+        markers: Markers = DEFAULT_MARKERS,
     ) -> bool:
         """Re-verify a confirmed hit with a fresh nonce; True if it reproduces."""
         if candidate.script_marker is not None:
@@ -614,13 +656,13 @@ class Scanner:
                 script_marker=marker2,
             )
             verification = await self._verify(
-                recheck, entry, param, headers, injection
+                recheck, entry, param, headers, injection, markers
             )
             return _is_xss(verification)
         if candidate.shape_index is None or trusted_base.host is None:
             # No nonce-bearing shape to re-mint (e.g. dangerous/header payload):
             # re-run as-is.
-            v = await self._verify(candidate, entry, param, headers, injection)
+            v = await self._verify(candidate, entry, param, headers, injection, markers)
             required_tier = Tier.L3_BROWSER if candidate.requires_browser else Tier.L2_CHAIN
             return v.tier >= required_tier
         nonce2 = mint_nonce()
@@ -631,9 +673,10 @@ class Scanner:
             trusted_base.scheme,
             self.canary_ip,
             urlsplit(self.canary_base).port,
+            trusted_port=trusted_base.port,
         )[candidate.shape_index]
         recheck = Candidate(
             payload2, evaluate(payload2, trusted_base), nonce2, candidate.shape_index
         )
-        v = await self._verify(recheck, entry, param, headers, injection)
+        v = await self._verify(recheck, entry, param, headers, injection, markers)
         return v.tier >= Tier.L2_CHAIN

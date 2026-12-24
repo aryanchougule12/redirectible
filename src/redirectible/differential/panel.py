@@ -45,10 +45,22 @@ def evaluate(
 
     browser_origin = resolve_origin(candidate, trusted_base.url)
 
+    # "Leaving the site" is normally measured by registrable domain (eTLD+1), so
+    # trusted.com and app.trusted.com count as the same site. But a base with no
+    # registrable domain -- a bare IP, or a localhost lab differentiated only by
+    # port -- has no eTLD+1 to compare, which would make *every* value (even a
+    # same-origin one) look off-site. For such a base, fall back to a strict
+    # origin comparison (scheme + host + port): only a genuinely different origin
+    # crosses. This leaves the eTLD+1 behaviour for real domains unchanged.
+    origin_scoped = trusted_base.registrable_domain is None
+
     is_dangerous = browser_origin is not None and browser_origin.is_dangerous_scheme
     leaves_site = False
     if browser_origin is not None and browser_origin.host is not None:
-        leaves_site = not browser_origin.same_site(trusted_base)
+        if origin_scoped:
+            leaves_site = not browser_origin.same_origin(trusted_base)
+        else:
+            leaves_site = not browser_origin.same_site(trusted_base)
     crosses_site = leaves_site or is_dangerous
 
     fooled: list[str] = []
