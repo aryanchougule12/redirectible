@@ -109,8 +109,8 @@ _Results on a self-authored 42-endpoint ground-truth lab (25 vulnerable, 17 safe
 | False positives (confirmed on safe) | **0** |
 | Findings on any safe endpoint | **0** |
 | Precision | **100%** |
-| Confidence tiers | L4: 0 · L3: 0 · L2: 23 · L1: 1 · L0: 1 |
-| Requests sent to target | 2887 |
+| Confidence tiers | L2: 23 · L1: 2 |
+| Requests sent to target | 2882 |
 
 | Validator idiom | Vuln endpoints | Confirmed | Best tier |
 | --- | --- | --- | --- |
