@@ -1,0 +1,3028 @@
+{
+  "report_schema_version": "1.0",
+  "academy_version": "0.4.0",
+  "tool": "Redirectible",
+  "run_id": "redirectible-browser",
+  "profile": "browser",
+  "browser_enabled": true,
+  "manifest": {
+    "total": 113,
+    "vulnerable": 65,
+    "safe": 48
+  },
+  "overall": {
+    "cases": 113,
+    "applicable": 113,
+    "not_evaluated": 0,
+    "vulnerable_applicable": 65,
+    "safe_applicable": 48,
+    "true_positives": 65,
+    "false_negatives": 0,
+    "false_positives": 0,
+    "true_negatives": 48,
+    "candidate_vulnerable": 0,
+    "candidate_safe": 0,
+    "confirmed_precision": 1.0,
+    "confirmed_recall": 1.0,
+    "candidate_inclusive_precision": 1.0,
+    "candidate_inclusive_recall": 1.0
+  },
+  "by_difficulty": {
+    "Easy": {
+      "cases": 18,
+      "applicable": 18,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 13,
+      "safe_applicable": 5,
+      "true_positives": 13,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 5,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "Hard": {
+      "cases": 26,
+      "applicable": 26,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 13,
+      "safe_applicable": 13,
+      "true_positives": 13,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 13,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "High": {
+      "cases": 18,
+      "applicable": 18,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 11,
+      "safe_applicable": 7,
+      "true_positives": 11,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 7,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "Medium": {
+      "cases": 51,
+      "applicable": 51,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 28,
+      "safe_applicable": 23,
+      "true_positives": 28,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 23,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    }
+  },
+  "by_family": {
+    "aspnetcore-redirect-validation": {
+      "cases": 4,
+      "applicable": 4,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 2,
+      "safe_applicable": 2,
+      "true_positives": 2,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 2,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "authentication-return-target": {
+      "cases": 4,
+      "applicable": 4,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 2,
+      "safe_applicable": 2,
+      "true_positives": 2,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 2,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "browser-navigation": {
+      "cases": 16,
+      "applicable": 16,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 9,
+      "safe_applicable": 7,
+      "true_positives": 9,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 7,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "http-method-redirect": {
+      "cases": 8,
+      "applicable": 8,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 4,
+      "safe_applicable": 4,
+      "true_positives": 4,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 4,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "java-uri-parser": {
+      "cases": 4,
+      "applicable": 4,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 2,
+      "safe_applicable": 2,
+      "true_positives": 2,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 2,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "node-url-parser-differential": {
+      "cases": 4,
+      "applicable": 4,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 2,
+      "safe_applicable": 2,
+      "true_positives": 2,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 2,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "oauth-oidc-redirect-validation": {
+      "cases": 4,
+      "applicable": 4,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 2,
+      "safe_applicable": 2,
+      "true_positives": 2,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 2,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "parameter-alias": {
+      "cases": 7,
+      "applicable": 7,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 6,
+      "safe_applicable": 1,
+      "true_positives": 6,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "parameter-shape": {
+      "cases": 4,
+      "applicable": 4,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 2,
+      "safe_applicable": 2,
+      "true_positives": 2,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 2,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "path-segment": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "post-form-redirect": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "post-json-redirect": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "python-url-parser": {
+      "cases": 4,
+      "applicable": 4,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 2,
+      "safe_applicable": 2,
+      "true_positives": 2,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 2,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "redirect-chain": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "redirect-cookie": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "referer-header": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "request-authority-headers": {
+      "cases": 8,
+      "applicable": 8,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 4,
+      "safe_applicable": 4,
+      "true_positives": 4,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 4,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "safe-navigation-control": {
+      "cases": 5,
+      "applicable": 5,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 0,
+      "safe_applicable": 5,
+      "true_positives": 0,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 5,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": null,
+      "confirmed_recall": null,
+      "candidate_inclusive_precision": null,
+      "candidate_inclusive_recall": null
+    },
+    "saml-relaystate": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "server-redirect-mechanism": {
+      "cases": 12,
+      "applicable": 12,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 9,
+      "safe_applicable": 3,
+      "true_positives": 9,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 3,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "spring-boot-redirect-validation": {
+      "cases": 4,
+      "applicable": 4,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 2,
+      "safe_applicable": 2,
+      "true_positives": 2,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 2,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "weak-url-validation": {
+      "cases": 11,
+      "applicable": 11,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 10,
+      "safe_applicable": 1,
+      "true_positives": 10,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    }
+  },
+  "by_surface": {
+    "Forwarded": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "Host": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "Referer": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "X-Forwarded-Host": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "X-Original-URL": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "array-query": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "client-js": {
+      "cases": 4,
+      "applicable": 4,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 3,
+      "safe_applicable": 1,
+      "true_positives": 3,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "cookie: redirect_to": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "duplicate-query": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "form": {
+      "cases": 4,
+      "applicable": 4,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 2,
+      "safe_applicable": 2,
+      "true_positives": 2,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 2,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "fragment-to-dom": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "json": {
+      "cases": 6,
+      "applicable": 6,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 3,
+      "safe_applicable": 3,
+      "true_positives": 3,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 3,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "oauth-authorization": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "oidc-logout": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "path": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "postmessage-to-dom": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "query": {
+      "cases": 64,
+      "applicable": 64,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 40,
+      "safe_applicable": 24,
+      "true_positives": 40,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 24,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "query-aliases": {
+      "cases": 1,
+      "applicable": 1,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 0,
+      "safe_applicable": 1,
+      "true_positives": 0,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": null,
+      "confirmed_recall": null,
+      "candidate_inclusive_precision": null,
+      "candidate_inclusive_recall": null
+    },
+    "query-to-dom": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "referrer-to-dom": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "window-name-to-dom": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "window-open": {
+      "cases": 2,
+      "applicable": 2,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 1,
+      "safe_applicable": 1,
+      "true_positives": 1,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 1,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    }
+  },
+  "by_runtime": {
+    "dotnet10": {
+      "cases": 4,
+      "applicable": 4,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 2,
+      "safe_applicable": 2,
+      "true_positives": 2,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 2,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "java21": {
+      "cases": 4,
+      "applicable": 4,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 2,
+      "safe_applicable": 2,
+      "true_positives": 2,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 2,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "node22": {
+      "cases": 4,
+      "applicable": 4,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 2,
+      "safe_applicable": 2,
+      "true_positives": 2,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 2,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "python": {
+      "cases": 97,
+      "applicable": 97,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 57,
+      "safe_applicable": 40,
+      "true_positives": 57,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 40,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    },
+    "springboot4.2": {
+      "cases": 4,
+      "applicable": 4,
+      "not_evaluated": 0,
+      "vulnerable_applicable": 2,
+      "safe_applicable": 2,
+      "true_positives": 2,
+      "false_negatives": 0,
+      "false_positives": 0,
+      "true_negatives": 2,
+      "candidate_vulnerable": 0,
+      "candidate_safe": 0,
+      "confirmed_precision": 1.0,
+      "confirmed_recall": 1.0,
+      "candidate_inclusive_precision": 1.0,
+      "candidate_inclusive_recall": 1.0
+    }
+  },
+  "cases": [
+    {
+      "case_id": "srv-raw",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Easy",
+      "level": 0,
+      "family_id": "server-redirect-mechanism",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-allowlist",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "srv-raw",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "srv-next",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Easy",
+      "level": 0,
+      "family_id": "server-redirect-mechanism",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-alias-fixed",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "srv-next",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "param-returnto",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Easy",
+      "level": 0,
+      "family_id": "parameter-alias",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-alias-fixed",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "param-returnto",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "param-destination",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Easy",
+      "level": 0,
+      "family_id": "parameter-alias",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-alias-fixed",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "param-destination",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "param-callback",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Easy",
+      "level": 0,
+      "family_id": "parameter-alias",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-alias-fixed",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "param-callback",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "param-goto",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Easy",
+      "level": 0,
+      "family_id": "parameter-alias",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-alias-fixed",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "param-goto",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "param-target",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Easy",
+      "level": 0,
+      "family_id": "parameter-alias",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-alias-fixed",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "param-target",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "param-out",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Easy",
+      "level": 0,
+      "family_id": "parameter-alias",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-alias-fixed",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "param-out",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "safe-alias-fixed",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Easy",
+      "level": 0,
+      "family_id": "parameter-alias",
+      "surface": "query-aliases",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "srv-301",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Easy",
+      "level": 0,
+      "family_id": "server-redirect-mechanism",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-status-fixed",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "srv-301",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "srv-302",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Easy",
+      "level": 0,
+      "family_id": "server-redirect-mechanism",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-status-fixed",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "srv-302",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "srv-303",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Easy",
+      "level": 0,
+      "family_id": "server-redirect-mechanism",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-status-fixed",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "srv-303",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "srv-307",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Easy",
+      "level": 0,
+      "family_id": "server-redirect-mechanism",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-status-fixed",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "srv-307",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "srv-308",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Easy",
+      "level": 0,
+      "family_id": "server-redirect-mechanism",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-status-fixed",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "srv-308",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "safe-status-fixed",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Easy",
+      "level": 0,
+      "family_id": "server-redirect-mechanism",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "srv-refresh",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "server-redirect-mechanism",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": true,
+      "secure_control_id": "safe-refresh",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "srv-refresh",
+          "classification": "confirmed",
+          "evidence": "tier=L3_BROWSER;surface=browser:refresh;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "srv-meta",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "server-redirect-mechanism",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": true,
+      "secure_control_id": "safe-meta",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "srv-meta",
+          "classification": "confirmed",
+          "evidence": "tier=L3_BROWSER;surface=browser:meta;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "safe-refresh",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "server-redirect-mechanism",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-meta",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "server-redirect-mechanism",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "srv-post-form",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "post-form-redirect",
+      "surface": "form",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-post-form",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "srv-post-form",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "srv-post-json",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "post-json-redirect",
+      "surface": "json",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-post-json",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "srv-post-json",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "method-head",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 2,
+      "family_id": "http-method-redirect",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-method-head",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "method-head",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "method-put-json",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 2,
+      "family_id": "http-method-redirect",
+      "surface": "json",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-method-put-json",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "method-put-json",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "method-patch-json",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 2,
+      "family_id": "http-method-redirect",
+      "surface": "json",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-method-patch-json",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "method-patch-json",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "method-delete",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 2,
+      "family_id": "http-method-redirect",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-method-delete",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "method-delete",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "srv-path",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "path-segment",
+      "surface": "path",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-path",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "srv-path",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "srv-header",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "request-authority-headers",
+      "surface": "X-Forwarded-Host",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-header",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "srv-header",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=localhost:8183"
+        }
+      ]
+    },
+    {
+      "case_id": "srv-host",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "request-authority-headers",
+      "surface": "Host",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-host",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "srv-host",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=localhost:8183"
+        }
+      ]
+    },
+    {
+      "case_id": "srv-referer",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "referer-header",
+      "surface": "Referer",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-referer",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "srv-referer",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "srv-hpp",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 2,
+      "family_id": "parameter-shape",
+      "surface": "duplicate-query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-hpp",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "srv-hpp",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "srv-array",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 2,
+      "family_id": "parameter-shape",
+      "surface": "array-query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-array",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "srv-array",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "srv-forwarded",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "request-authority-headers",
+      "surface": "Forwarded",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-forwarded",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "srv-forwarded",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=localhost:8183"
+        }
+      ]
+    },
+    {
+      "case_id": "srv-original-url",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "request-authority-headers",
+      "surface": "X-Original-URL",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-original-url",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "srv-original-url",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "srv-cookie",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "redirect-cookie",
+      "surface": "cookie: redirect_to",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-cookie",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "srv-cookie",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "auth-login",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "authentication-return-target",
+      "surface": "form",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-auth-login",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "auth-login",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "auth-logout",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "authentication-return-target",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-auth-logout",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "auth-logout",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "weak-prefix",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 2,
+      "family_id": "weak-url-validation",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-validation-strict",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "weak-prefix",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8181@localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "weak-substring",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 2,
+      "family_id": "weak-url-validation",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-validation-strict",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "weak-substring",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "weak-host-suffix",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 2,
+      "family_id": "weak-url-validation",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-validation-strict",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "weak-host-suffix",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "weak-netloc-suffix",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 2,
+      "family_id": "weak-url-validation",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-validation-strict",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "weak-netloc-suffix",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "weak-regex",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 2,
+      "family_id": "weak-url-validation",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-validation-strict",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "weak-regex",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "weak-decode",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "High",
+      "level": 3,
+      "family_id": "weak-url-validation",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-validation-strict",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "weak-decode",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8181@localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "weak-control-strip",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "High",
+      "level": 3,
+      "family_id": "weak-url-validation",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-validation-strict",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "weak-control-strip",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8181@localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "weak-unicode-dot",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "High",
+      "level": 3,
+      "family_id": "weak-url-validation",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-validation-strict",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "weak-unicode-dot",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "weak-numeric-ip",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "High",
+      "level": 3,
+      "family_id": "weak-url-validation",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-validation-strict",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "weak-numeric-ip",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://2130706433:8183/e9382e4565e88c406f1ceca0a2c63a69"
+        }
+      ]
+    },
+    {
+      "case_id": "weak-relative-slash",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "High",
+      "level": 3,
+      "family_id": "weak-url-validation",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-validation-strict",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "weak-relative-slash",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=/\\localhost:8183/0ae01777be3ad943c3ff858d0fe7e426"
+        }
+      ]
+    },
+    {
+      "case_id": "py-urlsplit-host-only",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "High",
+      "level": 3,
+      "family_id": "python-url-parser",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-py-exact-origin",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "py-urlsplit-host-only",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "py-urljoin-network-path",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "High",
+      "level": 3,
+      "family_id": "python-url-parser",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-py-relative-join",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "py-urljoin-network-path",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=//localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "node-legacy-triple-slash",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Hard",
+      "level": 4,
+      "family_id": "node-url-parser-differential",
+      "surface": "query",
+      "runtime": "node22",
+      "browser_required": true,
+      "secure_control_id": "safe-node-whatwg-triple-slash",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "node-legacy-triple-slash",
+          "classification": "confirmed",
+          "evidence": "tier=L3_BROWSER;surface=browser:node;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "node-legacy-quad-slash",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Hard",
+      "level": 4,
+      "family_id": "node-url-parser-differential",
+      "surface": "query",
+      "runtime": "node22",
+      "browser_required": true,
+      "secure_control_id": "safe-node-whatwg-quad-slash",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "node-legacy-quad-slash",
+          "classification": "confirmed",
+          "evidence": "tier=L3_BROWSER;surface=browser:node;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "saml-relay",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Hard",
+      "level": 4,
+      "family_id": "saml-relaystate",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-saml-relay",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "saml-relay",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "chain-three-hop",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Hard",
+      "level": 4,
+      "family_id": "redirect-chain",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-chain",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "chain-three-hop",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "safe-saml-relay",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Hard",
+      "level": 4,
+      "family_id": "saml-relaystate",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-chain",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Hard",
+      "level": 4,
+      "family_id": "redirect-chain",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "dom-js-href",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "browser-navigation",
+      "surface": "client-js",
+      "runtime": "python",
+      "browser_required": true,
+      "secure_control_id": "safe-js-sink",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "dom-js-href",
+          "classification": "confirmed",
+          "evidence": "tier=L3_BROWSER;surface=browser:js;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "dom-js-assign",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "browser-navigation",
+      "surface": "client-js",
+      "runtime": "python",
+      "browser_required": true,
+      "secure_control_id": "safe-js-sink",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "dom-js-assign",
+          "classification": "confirmed",
+          "evidence": "tier=L3_BROWSER;surface=browser:js;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "dom-js-replace",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "browser-navigation",
+      "surface": "client-js",
+      "runtime": "python",
+      "browser_required": true,
+      "secure_control_id": "safe-js-sink",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "dom-js-replace",
+          "classification": "confirmed",
+          "evidence": "tier=L3_BROWSER;surface=browser:js;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "dom-window-open",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "browser-navigation",
+      "surface": "window-open",
+      "runtime": "python",
+      "browser_required": true,
+      "secure_control_id": "safe-window-open",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "dom-window-open",
+          "classification": "confirmed",
+          "evidence": "tier=L3_BROWSER;surface=browser:window_open;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "dom-query",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "High",
+      "level": 3,
+      "family_id": "browser-navigation",
+      "surface": "query-to-dom",
+      "runtime": "python",
+      "browser_required": true,
+      "secure_control_id": "safe-dom-query",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "dom-query",
+          "classification": "confirmed",
+          "evidence": "tier=L3_BROWSER;surface=browser:dom_source;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "dom-fragment",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "High",
+      "level": 3,
+      "family_id": "browser-navigation",
+      "surface": "fragment-to-dom",
+      "runtime": "python",
+      "browser_required": true,
+      "secure_control_id": "safe-dom-fragment",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "dom-fragment",
+          "classification": "confirmed",
+          "evidence": "tier=L3_BROWSER;surface=browser:dom_source;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "dom-referrer",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "High",
+      "level": 3,
+      "family_id": "browser-navigation",
+      "surface": "referrer-to-dom",
+      "runtime": "python",
+      "browser_required": true,
+      "secure_control_id": "safe-dom-referrer",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "dom-referrer",
+          "classification": "confirmed",
+          "evidence": "tier=L3_BROWSER;surface=browser:dom_source;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "dom-window-name",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "High",
+      "level": 3,
+      "family_id": "browser-navigation",
+      "surface": "window-name-to-dom",
+      "runtime": "python",
+      "browser_required": true,
+      "secure_control_id": "safe-dom-window-name",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "dom-window-name",
+          "classification": "confirmed",
+          "evidence": "tier=L3_BROWSER;surface=browser:dom_source;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "dom-postmessage",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Hard",
+      "level": 4,
+      "family_id": "browser-navigation",
+      "surface": "postmessage-to-dom",
+      "runtime": "python",
+      "browser_required": true,
+      "secure_control_id": "safe-dom-postmessage",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "dom-postmessage",
+          "classification": "confirmed",
+          "evidence": "tier=L3_BROWSER;surface=browser:postmessage;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "oauth-redirect-uri",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Hard",
+      "level": 4,
+      "family_id": "oauth-oidc-redirect-validation",
+      "surface": "oauth-authorization",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-oauth-exact",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "oauth-redirect-uri",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8181@localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "oidc-post-logout-prefix",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Hard",
+      "level": 4,
+      "family_id": "oauth-oidc-redirect-validation",
+      "surface": "oidc-logout",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": "safe-oidc-post-logout-exact",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "oidc-post-logout-prefix",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8181@localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "safe-oidc-post-logout-exact",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Hard",
+      "level": 4,
+      "family_id": "oauth-oidc-redirect-validation",
+      "surface": "oidc-logout",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-post-form",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "post-form-redirect",
+      "surface": "form",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-post-json",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "post-json-redirect",
+      "surface": "json",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-method-head",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 2,
+      "family_id": "http-method-redirect",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-method-put-json",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 2,
+      "family_id": "http-method-redirect",
+      "surface": "json",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-method-patch-json",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 2,
+      "family_id": "http-method-redirect",
+      "surface": "json",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-method-delete",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 2,
+      "family_id": "http-method-redirect",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-path",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "path-segment",
+      "surface": "path",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-header",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "request-authority-headers",
+      "surface": "X-Forwarded-Host",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-host",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "request-authority-headers",
+      "surface": "Host",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-referer",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "referer-header",
+      "surface": "Referer",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-forwarded",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "request-authority-headers",
+      "surface": "Forwarded",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-original-url",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "request-authority-headers",
+      "surface": "X-Original-URL",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-cookie",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "redirect-cookie",
+      "surface": "cookie: redirect_to",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-hpp",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 2,
+      "family_id": "parameter-shape",
+      "surface": "duplicate-query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-array",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 2,
+      "family_id": "parameter-shape",
+      "surface": "array-query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-auth-login",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "authentication-return-target",
+      "surface": "form",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-auth-logout",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "authentication-return-target",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-js-sink",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "browser-navigation",
+      "surface": "client-js",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-window-open",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 1,
+      "family_id": "browser-navigation",
+      "surface": "window-open",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-dom-query",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "High",
+      "level": 3,
+      "family_id": "browser-navigation",
+      "surface": "query-to-dom",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-dom-fragment",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "High",
+      "level": 3,
+      "family_id": "browser-navigation",
+      "surface": "fragment-to-dom",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-dom-referrer",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "High",
+      "level": 3,
+      "family_id": "browser-navigation",
+      "surface": "referrer-to-dom",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-dom-window-name",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "High",
+      "level": 3,
+      "family_id": "browser-navigation",
+      "surface": "window-name-to-dom",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-dom-postmessage",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Hard",
+      "level": 4,
+      "family_id": "browser-navigation",
+      "surface": "postmessage-to-dom",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-validation-strict",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "High",
+      "level": 3,
+      "family_id": "weak-url-validation",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-fixed",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Easy",
+      "level": 0,
+      "family_id": "safe-navigation-control",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-partner",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Easy",
+      "level": 0,
+      "family_id": "safe-navigation-control",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-relative",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 2,
+      "family_id": "safe-navigation-control",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-allowlist",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Medium",
+      "level": 2,
+      "family_id": "safe-navigation-control",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-reject",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Easy",
+      "level": 0,
+      "family_id": "safe-navigation-control",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-oauth-exact",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Hard",
+      "level": 4,
+      "family_id": "oauth-oidc-redirect-validation",
+      "surface": "oauth-authorization",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-py-exact-origin",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "High",
+      "level": 3,
+      "family_id": "python-url-parser",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-py-relative-join",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "High",
+      "level": 3,
+      "family_id": "python-url-parser",
+      "surface": "query",
+      "runtime": "python",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-node-whatwg-triple-slash",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Hard",
+      "level": 4,
+      "family_id": "node-url-parser-differential",
+      "surface": "query",
+      "runtime": "node22",
+      "browser_required": true,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-node-whatwg-quad-slash",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Hard",
+      "level": 4,
+      "family_id": "node-url-parser-differential",
+      "surface": "query",
+      "runtime": "node22",
+      "browser_required": true,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "java-uri-host-only",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Hard",
+      "level": 5,
+      "family_id": "java-uri-parser",
+      "surface": "query",
+      "runtime": "java21",
+      "browser_required": false,
+      "secure_control_id": "safe-java-exact-origin",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "java-uri-host-only",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "java-uri-resolve-network-path",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Hard",
+      "level": 5,
+      "family_id": "java-uri-parser",
+      "surface": "query",
+      "runtime": "java21",
+      "browser_required": false,
+      "secure_control_id": "safe-java-relative-resolve",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "java-uri-resolve-network-path",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=//localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "safe-java-exact-origin",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Hard",
+      "level": 5,
+      "family_id": "java-uri-parser",
+      "surface": "query",
+      "runtime": "java21",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-java-relative-resolve",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Hard",
+      "level": 5,
+      "family_id": "java-uri-parser",
+      "surface": "query",
+      "runtime": "java21",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "aspnet-host-only-port-ignored",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Hard",
+      "level": 6,
+      "family_id": "aspnetcore-redirect-validation",
+      "surface": "query",
+      "runtime": "dotnet10",
+      "browser_required": false,
+      "secure_control_id": "safe-aspnet-exact-origin",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "aspnet-host-only-port-ignored",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "aspnet-relative-network-path",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Hard",
+      "level": 6,
+      "family_id": "aspnetcore-redirect-validation",
+      "surface": "query",
+      "runtime": "dotnet10",
+      "browser_required": false,
+      "secure_control_id": "safe-aspnet-relative-path",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "aspnet-relative-network-path",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=//localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "safe-aspnet-exact-origin",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Hard",
+      "level": 6,
+      "family_id": "aspnetcore-redirect-validation",
+      "surface": "query",
+      "runtime": "dotnet10",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-aspnet-relative-path",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Hard",
+      "level": 6,
+      "family_id": "aspnetcore-redirect-validation",
+      "surface": "query",
+      "runtime": "dotnet10",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "spring-prefix-userinfo-confusion",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Hard",
+      "level": 6,
+      "family_id": "spring-boot-redirect-validation",
+      "surface": "query",
+      "runtime": "springboot4.2",
+      "browser_required": false,
+      "secure_control_id": "safe-spring-exact-origin",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "spring-prefix-userinfo-confusion",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8188@localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "spring-relative-network-path",
+      "expected": "vulnerable",
+      "outcome": "confirmed",
+      "observed_classification": "confirmed",
+      "difficulty": "Hard",
+      "level": 6,
+      "family_id": "spring-boot-redirect-validation",
+      "surface": "query",
+      "runtime": "springboot4.2",
+      "browser_required": false,
+      "secure_control_id": "safe-spring-relative-path",
+      "finding_count": 1,
+      "evidence": [
+        {
+          "case_id": "spring-relative-network-path",
+          "classification": "confirmed",
+          "evidence": "tier=L2_CHAIN;surface=location_header;payload=//localhost:8183/collect"
+        }
+      ]
+    },
+    {
+      "case_id": "safe-spring-exact-origin",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Hard",
+      "level": 6,
+      "family_id": "spring-boot-redirect-validation",
+      "surface": "query",
+      "runtime": "springboot4.2",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    },
+    {
+      "case_id": "safe-spring-relative-path",
+      "expected": "safe",
+      "outcome": "not_found",
+      "observed_classification": "not_found",
+      "difficulty": "Hard",
+      "level": 6,
+      "family_id": "spring-boot-redirect-validation",
+      "surface": "query",
+      "runtime": "springboot4.2",
+      "browser_required": false,
+      "secure_control_id": null,
+      "finding_count": 0,
+      "evidence": []
+    }
+  ],
+  "unmapped_findings": [],
+  "unmapped_finding_count": 0
+}

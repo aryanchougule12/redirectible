@@ -189,6 +189,13 @@ safe controls. The browser profile confirms the client-side cases (DOM sources,
 `window.open`, `postMessage`, meta/Refresh, and the Node legacy-slash parser
 differential) by observing a real cross-origin navigation in Chromium.
 
+The committed evaluator scorecards for both profiles live in
+[`benchmark/academy/`](benchmark/academy/), and the
+[`.github/workflows/academy.yml`](.github/workflows/academy.yml) CI job brings
+the whole lab up from the Academy's own `compose.yaml` on every push to `main`
+and fails the build on any missed vulnerable case or any false positive.
+`redirectible academy --min-recall 1.0 --max-fp 0 [--browser]` is the gate.
+
 ## The verification ladder
 
 Confidence is a tier, not a guess. A finding is only "confirmed" at **L2+**.

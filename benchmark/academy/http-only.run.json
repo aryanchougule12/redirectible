@@ -1,0 +1,278 @@
+{
+  "tool": "Redirectible",
+  "run_id": "redirectible",
+  "profile": "http-only",
+  "browser_enabled": false,
+  "findings": [
+    {
+      "case_id": "srv-raw",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "srv-next",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "param-returnto",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "param-destination",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "param-callback",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "param-goto",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "param-target",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "param-out",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "srv-301",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "srv-302",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "srv-303",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "srv-307",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "srv-308",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "srv-refresh",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=refresh_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "srv-meta",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=meta_refresh;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "srv-post-form",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "srv-post-json",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "method-head",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "method-put-json",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "method-patch-json",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "method-delete",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "srv-path",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "srv-header",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=localhost:8183"
+    },
+    {
+      "case_id": "srv-host",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=localhost:8183"
+    },
+    {
+      "case_id": "srv-referer",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "srv-hpp",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "srv-array",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "srv-forwarded",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=localhost:8183"
+    },
+    {
+      "case_id": "srv-original-url",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "srv-cookie",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "auth-login",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "auth-logout",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "weak-prefix",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8181@localhost:8183/collect"
+    },
+    {
+      "case_id": "weak-substring",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "weak-host-suffix",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "weak-netloc-suffix",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "weak-regex",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "weak-decode",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8181@localhost:8183/collect"
+    },
+    {
+      "case_id": "weak-control-strip",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8181@localhost:8183/collect"
+    },
+    {
+      "case_id": "weak-unicode-dot",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "weak-numeric-ip",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://2130706433:8183/72022d9e6cbf1ea12c7748a69c6e465e"
+    },
+    {
+      "case_id": "weak-relative-slash",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=/\\localhost:8183/bfc0904558d44809ad428b1b86ed5419"
+    },
+    {
+      "case_id": "py-urlsplit-host-only",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "py-urljoin-network-path",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=//localhost:8183/collect"
+    },
+    {
+      "case_id": "saml-relay",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "chain-three-hop",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "oauth-redirect-uri",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8181@localhost:8183/collect"
+    },
+    {
+      "case_id": "oidc-post-logout-prefix",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8181@localhost:8183/collect"
+    },
+    {
+      "case_id": "java-uri-host-only",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "java-uri-resolve-network-path",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=//localhost:8183/collect"
+    },
+    {
+      "case_id": "aspnet-host-only-port-ignored",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8183/collect"
+    },
+    {
+      "case_id": "aspnet-relative-network-path",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=//localhost:8183/collect"
+    },
+    {
+      "case_id": "spring-prefix-userinfo-confusion",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=http://localhost:8188@localhost:8183/collect"
+    },
+    {
+      "case_id": "spring-relative-network-path",
+      "classification": "confirmed",
+      "evidence": "tier=L2_CHAIN;surface=location_header;payload=//localhost:8183/collect"
+    }
+  ]
+}

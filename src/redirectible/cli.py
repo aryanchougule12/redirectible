@@ -1104,6 +1104,18 @@ def academy(
     run_id: Annotated[
         str, typer.Option("--run-id", help="Identifier stored in the scorecard.")
     ] = "redirectible",
+    min_recall: Annotated[
+        float,
+        typer.Option(
+            "--min-recall",
+            help="Exit non-zero if applicable-vulnerable recall drops below this "
+            "(CI gate). Applicable excludes browser-required cases unless --browser.",
+        ),
+    ] = 0.0,
+    max_fp: Annotated[
+        int,
+        typer.Option("--max-fp", help="Exit non-zero if confirmed safe controls exceed this."),
+    ] = 2**31,
 ) -> None:
     """Scan the Open Redirect Academy lab and export an evaluator scorecard.
 
@@ -1161,8 +1173,27 @@ def academy(
     typer.echo(f"Scorecard written to {out}")
     typer.echo(
         "Score it: redirect-academy evaluate "
-        f"{out}{' --browser' if browser else ''}"
+        f"{out}{' --browser-enabled' if browser else ''}"
     )
+
+    # Optional CI gate. Applicable-vulnerable excludes the browser-required
+    # cases unless a browser profile was run (they cannot confirm over HTTP).
+    applicable = [r for r in vuln if browser or not r.browser_required]
+    applicable_confirmed = sum(r.classification == "confirmed" for r in applicable)
+    recall = applicable_confirmed / len(applicable) if applicable else 1.0
+    failures: list[str] = []
+    if recall < min_recall:
+        failures.append(
+            f"recall {applicable_confirmed}/{len(applicable)}={recall:.3f} < "
+            f"min {min_recall:.3f}"
+        )
+    if len(safe_confirmed) > max_fp:
+        failures.append(f"false positives {len(safe_confirmed)} > max {max_fp}")
+    if errors:
+        failures.append(f"{len(errors)} case(s) errored")
+    if failures:
+        typer.echo("ACADEMY GATE FAILED: " + "; ".join(failures))
+        raise typer.Exit(1)
 
 
 @app.command()

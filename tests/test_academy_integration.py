@@ -21,7 +21,8 @@ from contextlib import asynccontextmanager, closing
 import httpx
 import uvicorn
 from starlette.applications import Starlette
-from starlette.responses import PlainTextResponse, RedirectResponse
+from starlette.requests import Request
+from starlette.responses import PlainTextResponse, RedirectResponse, Response
 from starlette.routing import Route
 
 from redirectible.academy.browser import _landed_on_sink
@@ -34,6 +35,7 @@ from redirectible.academy.runner import (
 )
 from redirectible.differential.origin import Origin
 from redirectible.engine.canary_payload import crossing_payloads
+from redirectible.engine.finding import Finding
 from redirectible.engine.inject import Injection
 from redirectible.engine.markers import Markers
 from redirectible.engine.probe import HttpxFetcher, ProbeConfig, ProbeScheduler
@@ -165,14 +167,14 @@ def test_cookie_case_injection() -> None:
 def _free_port() -> int:
     with closing(socket.socket(socket.AF_INET, socket.SOCK_STREAM)) as s:
         s.bind(("127.0.0.1", 0))
-        return s.getsockname()[1]
+        return int(s.getsockname()[1])
 
 
 def _build_app() -> Starlette:
-    async def raw(request):  # unvalidated: reflects any url
+    async def raw(request: Request) -> Response:  # unvalidated: reflects any url
         return RedirectResponse(request.query_params.get("url", "/"), status_code=302)
 
-    async def strict(request):  # framework host-only: pins path /collect on the sink
+    async def strict(request: Request) -> Response:  # host-only: pins /collect on sink
         from urllib.parse import urlsplit
 
         v = request.query_params.get("next", "")
@@ -188,14 +190,14 @@ def _build_app() -> Starlette:
             return RedirectResponse(v, status_code=302)
         return PlainTextResponse("rejected", status_code=400)
 
-    async def safe_exact(request):  # accepts only one exact same-origin URL
+    async def safe_exact(request: Request) -> Response:  # one exact same-origin URL
         v = request.query_params.get("next", "")
         allowed = f"http://localhost:{request.url.port}/dashboard"
         if v == allowed:
             return RedirectResponse(v, status_code=302)
         return PlainTextResponse("rejected", status_code=400)
 
-    async def fixed(request):  # input-independent decoy that still lands off-site
+    async def fixed(request: Request) -> Response:  # input-independent off-site decoy
         _ = request.query_params.get("next")
         return RedirectResponse(f"{_SINK}/fixed", status_code=302)
 
@@ -223,7 +225,9 @@ async def _serve(app: Starlette, port: int) -> AsyncIterator[None]:
         await task
 
 
-async def _scan(scanner: Scanner, base: str, port: int, path: str, param: str):
+async def _scan(
+    scanner: Scanner, base: str, port: int, path: str, param: str
+) -> list[Finding]:
     trusted_base = Origin("http", "localhost", port)
     return await scanner.scan_injection(
         f"{base}{path}", param, trusted_base, Injection(location="query")

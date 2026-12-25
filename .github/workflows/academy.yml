@@ -1,0 +1,105 @@
+name: Academy
+
+# Full end-to-end gate against the external Open Redirect Academy lab: bring up
+# all eight Academy services (Python portal/idp/sink/internal + Node/Java/
+# ASP.NET/Spring sidecars) via the Academy's own compose file, then assert that
+# Redirectible confirms every applicable vulnerable case with zero false
+# positives -- scored by the Academy's own blind evaluator. Heavier than the
+# main CI (it builds four framework containers), so it runs on demand and on
+# pushes to main.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - "src/redirectible/academy/**"
+      - "src/redirectible/engine/**"
+      - ".github/workflows/academy.yml"
+  workflow_dispatch:
+
+jobs:
+  academy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Checkout Redirectible
+        uses: actions/checkout@v4
+        with:
+          path: redirectible
+
+      - name: Checkout Open Redirect Academy
+        uses: actions/checkout@v4
+        with:
+          repository: aryanchougule12/openredirectacademy
+          path: academy
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Bring up the Academy (8 services) via compose
+        working-directory: academy
+        run: docker compose -f compose.yaml up --build --detach
+
+      - name: Wait for every service to be healthy
+        run: |
+          set -e
+          for port in 8181 8182 8183 8184 8185 8186 8187 8188; do
+            echo "waiting for :$port ..."
+            for attempt in $(seq 1 60); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2 \
+                "http://localhost:$port/health" || true)
+              if [ "$code" = "200" ]; then echo "  :$port up"; break; fi
+              if [ "$attempt" = "60" ]; then
+                echo "  :$port NEVER came up"; exit 1
+              fi
+              sleep 2
+            done
+          done
+
+      - name: Install Redirectible (with browser extra) and the Academy evaluator
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e "./redirectible[dev,browser]"
+          pip install ./academy
+
+      - name: Install Chromium
+        run: playwright install --with-deps chromium
+
+      - name: Scan + gate (HTTP-only profile)
+        working-directory: redirectible
+        run: |
+          redirectible academy --min-recall 1.0 --max-fp 0 \
+            --out academy-http.run.json
+          redirect-academy evaluate academy-http.run.json \
+            --output academy-http.scorecard.json
+          python .github/scripts/assert_scorecard.py academy-http.scorecard.json
+
+      - name: Scan + gate (browser profile)
+        working-directory: redirectible
+        run: |
+          redirectible academy --browser --min-recall 1.0 --max-fp 0 \
+            --run-id redirectible-browser --out academy-browser.run.json
+          redirect-academy evaluate academy-browser.run.json --browser-enabled \
+            --output academy-browser.scorecard.json
+          python .github/scripts/assert_scorecard.py academy-browser.scorecard.json
+
+      - name: Upload scorecards
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: academy-scorecards
+          path: redirectible/academy-*.scorecard.json
+          if-no-files-found: ignore
+
+      - name: Academy logs on failure
+        if: failure()
+        working-directory: academy
+        run: docker compose -f compose.yaml logs --no-color || true
+
+      - name: Tear down
+        if: always()
+        working-directory: academy
+        run: docker compose -f compose.yaml down --volumes --remove-orphans || true
